@@ -63,7 +63,7 @@
       z-index: 1;
       touch-action: none;
     }
-    /* Retina 視網膜度清晰 HTML 2D 名牌覆蓋層 */
+    /* Retina 視網膜度清晰 HTML 2D 名牌覆蓋層 (GPU translate3d 零重排) */
     #nameplate-layer {
       position: fixed;
       inset: 0;
@@ -699,6 +699,7 @@
     } catch (e) {
       myPlayerId = 'p_' + Math.random().toString(36).slice(2, 10);
     }
+
     // 獨立細粒度監聽器，避免高頻 snapshot/pos 觸發房間資料重繪
     let metaUnsubscribe = null;
     let playersUnsubscribe = null;
@@ -708,6 +709,7 @@
     let impulseUnsubscribe = null;
     let tomatoUnsubscribe = null;
     let snapshotUnsubscribe = null;
+    let entitiesUnsubscribe = null;
     let tileStateUnsubscribe = null;
 
     let activeConnectedRoom = null;
@@ -717,6 +719,7 @@
     let lastSentDashState = 0;
 
     let lastHostSnapSent = 0;
+    let lastSnapshotDigest = '';
     let lastBroadcastedTileStr = '';
     let lastProcessedMatchNonce = 0;
     const handledImpulseIds = new Set();
@@ -724,6 +727,34 @@
     let localDashGraceUntil = 0;
     let leaveConfirmTimer = null;
     let leaveConfirmArmed = false;
+
+    // HUD DOM 文字快取，避免 60FPS 重複寫入相同字串
+    let lastDashText = '';
+    let lastAliveText = '';
+    let lastTimerText = '';
+    let lastBombBannerText = '';
+    let lastSpecLabelText = '';
+
+    function setCachedText(el, nextText, cacheKey) {
+      if (!el) return;
+      if (cacheKey === 'dash') {
+        if (lastDashText === nextText) return;
+        lastDashText = nextText;
+      } else if (cacheKey === 'alive') {
+        if (lastAliveText === nextText) return;
+        lastAliveText = nextText;
+      } else if (cacheKey === 'timer') {
+        if (lastTimerText === nextText) return;
+        lastTimerText = nextText;
+      } else if (cacheKey === 'bomb') {
+        if (lastBombBannerText === nextText) return;
+        lastBombBannerText = nextText;
+      } else if (cacheKey === 'spec') {
+        if (lastSpecLabelText === nextText) return;
+        lastSpecLabelText = nextText;
+      }
+      el.textContent = nextText;
+    }
 
     function updateConnectionBadges() {
       const roleBadge = document.getElementById('role-badge-text');
@@ -753,6 +784,7 @@
       if (impulseUnsubscribe) { try { impulseUnsubscribe(); } catch (e) {} impulseUnsubscribe = null; }
       if (tomatoUnsubscribe) { try { tomatoUnsubscribe(); } catch (e) {} tomatoUnsubscribe = null; }
       if (snapshotUnsubscribe) { try { snapshotUnsubscribe(); } catch (e) {} snapshotUnsubscribe = null; }
+      if (entitiesUnsubscribe) { try { entitiesUnsubscribe(); } catch (e) {} entitiesUnsubscribe = null; }
       if (tileStateUnsubscribe) { try { tileStateUnsubscribe(); } catch (e) {} tileStateUnsubscribe = null; }
     }
 
@@ -978,35 +1010,7 @@
     }
     const audio = new OfficeSoundFX();
 
-    // ==================== 內建安全程序化幾何與輕量陰影貼圖 ====================
-    function createSafeRoundedBox(w, h, d, r = 0.04) {
-      const shape = new THREE.Shape();
-      const hw = Math.max(0.001, w / 2 - r);
-      const hh = Math.max(0.001, h / 2 - r);
-      shape.moveTo(-hw, -hh - r);
-      shape.lineTo(hw, -hh - r);
-      shape.quadraticCurveTo(hw + r, -hh - r, hw + r, -hh);
-      shape.lineTo(hw + r, hh);
-      shape.quadraticCurveTo(hw + r, hh + r, hw, hh + r);
-      shape.lineTo(-hw, hh + r);
-      shape.quadraticCurveTo(-hw - r, hh + r, -hw - r, hh);
-      shape.lineTo(-hw - r, -hh);
-      shape.quadraticCurveTo(-hw - r, -hh - r, -hw, -hh - r);
-
-      const depth = Math.max(0.002, d - r * 1.4);
-      const geo = new THREE.ExtrudeGeometry(shape, {
-        depth,
-        bevelEnabled: true,
-        bevelSegments: 1,
-        steps: 1,
-        bevelSize: r * 0.7,
-        bevelThickness: r * 0.7
-      });
-      geo.center();
-      return geo;
-    }
-
-    // 輕量柔和圓形腳底陰影貼圖（取代耗效能的即時 ShadowMap，8人同屏穩鎖 60FPS）
+    // ==================== 輕量柔和圓形腳底陰影貼圖 (取代耗效能 ShadowMap) ====================
     function createBlobShadowTexture() {
       const c = document.createElement('canvas');
       c.width = 64;
@@ -1018,8 +1022,7 @@
       grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, 64, 64);
-      const tex = new THREE.CanvasTexture(c);
-      return tex;
+      return new THREE.CanvasTexture(c);
     }
     const TEX_BLOB_SHADOW = createBlobShadowTexture();
     const BLOB_SHADOW_MAT = new THREE.MeshBasicMaterial({
@@ -1157,6 +1160,7 @@
       throw err;
     }
 
+    // 明亮正面補光燈光組，確保角色臉部與服飾細節清晰不偏暗
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0xe2e8f0, 1.15);
     scene.add(hemiLight);
 
@@ -1164,8 +1168,8 @@
     sunLight.position.set(14, 28, 18);
     scene.add(sunLight);
 
-    const frontFillLight = new THREE.DirectionalLight(0xffffff, 0.58);
-    frontFillLight.position.set(0, 10, 20);
+    const frontFillLight = new THREE.DirectionalLight(0xffffff, 0.55);
+    frontFillLight.position.set(0, 10, 18);
     scene.add(frontFillLight);
 
     const bgGroup = new THREE.Group();
@@ -1561,7 +1565,7 @@
       }
     }
 
-    // ==================== 512x256 高清晰各向異性服裝貼圖生成器（兼顧銳利細節與 60FPS 緩存） ====================
+    // ==================== 512x256 高清晰各向異性服裝貼圖生成器 ====================
     const pbrOutfitCache = {};
 
     function getTailoredOutfitMaps(outfitId, colObj) {
@@ -1613,7 +1617,6 @@
         ctx.lineWidth = 1.6;
         ctx.stroke();
 
-        // 胸袋與原子筆
         ctx.strokeStyle = '#94a3b8';
         ctx.lineWidth = 1.8;
         ctx.strokeRect(cx + 29, 78, 29, 33);
@@ -1622,7 +1625,6 @@
         ctx.fillStyle = '#f59e0b';
         ctx.fillRect(cx + 42, 69, 3, 10);
 
-        // 職員證掛繩與卡片
         ctx.strokeStyle = colObj.hexStr;
         ctx.lineWidth = 3.5;
         ctx.beginPath();
@@ -1694,7 +1696,6 @@
           });
         });
 
-        // 袋巾
         ctx.fillStyle = colObj.secStr;
         ctx.beginPath();
         ctx.moveTo(cx + 34, 88);
@@ -1733,7 +1734,6 @@
           ctx.beginPath(); ctx.arc(cx, by, 3, 0, Math.PI * 2); ctx.fill();
         });
 
-        // 斜孭電腦袋肩帶
         ctx.strokeStyle = '#334155';
         ctx.lineWidth = 17;
         ctx.beginPath();
@@ -1840,7 +1840,7 @@
       return result;
     }
 
-    // ==================== 60FPS 低多邊形精簡版 3D 角色與高清晰剪裁服裝 (MeshLambertMaterial) ====================
+    // ==================== 60FPS 低多邊形精簡版 + 8人LOD 3D 角色建構器 ====================
     const SHARED_BLOB_RING_GEO = new THREE.RingGeometry(0.66, 0.82, 16);
     const SHARED_PELVIS_GEO = new THREE.CylinderGeometry(0.50, 0.56, 0.30, 14);
     const SHARED_SKIRT_GEO = new THREE.CylinderGeometry(0.54, 0.63, 0.24, 14);
@@ -1861,7 +1861,7 @@
     const SHARED_SMILE_GEO = new THREE.TorusGeometry(0.072, 0.018, 5, 10, Math.PI);
     const SHARED_BLUSH_GEO = new THREE.SphereGeometry(0.072, 6, 6);
 
-    function createCharacterModel(styleInput, nameText = '', isPlayer = false, isLobbyCompact = false) {
+    function createCharacterModel(styleInput, nameText = '', isPlayer = false, isLobbyCompact = false, isArenaCompact = false) {
       const st = styleInput || { hair: 'sidepart', hat: 'headset', outfit: 'shirt', color: 'navy', accessory: 'laptop' };
       const col = COLOR_LIST.find(c => c.id === st.color) || COLOR_LIST[0];
       const root = new THREE.Group();
@@ -1903,12 +1903,16 @@
         new THREE.MeshLambertMaterial({ color: 0x0f172a })
       );
       belt.position.y = 0.58;
-      const buckle = new THREE.Mesh(
-        SHARED_BUCKLE_GEO,
-        new THREE.MeshLambertMaterial({ color: 0xfbbf24 })
-      );
-      buckle.position.set(0, 0.58, 0.50);
-      bodyPivot.add(belt, buckle);
+      bodyPivot.add(belt);
+
+      if (!isArenaCompact) {
+        const buckle = new THREE.Mesh(
+          SHARED_BUCKLE_GEO,
+          new THREE.MeshLambertMaterial({ color: 0xfbbf24 })
+        );
+        buckle.position.set(0, 0.58, 0.50);
+        bodyPivot.add(buckle);
+      }
 
       const shoeMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
       [-0.23, 0.23].forEach(fx => {
@@ -1934,7 +1938,7 @@
       shoulderCap.position.y = 1.19;
       bodyPivot.add(shoulderCap);
 
-      if (st.outfit !== 'aloha') {
+      if (!isArenaCompact && st.outfit !== 'aloha') {
         const collarRing = new THREE.Mesh(
           SHARED_COLLAR_GEO,
           new THREE.MeshLambertMaterial({ color: 0xffffff })
@@ -1981,26 +1985,32 @@
       [-0.165, 0.165].forEach(ex => {
         const eye = new THREE.Mesh(SHARED_EYE_GEO, eyeMat);
         eye.position.set(ex, 1.74, 0.435);
-        const glint = new THREE.Mesh(SHARED_GLINT_GEO, glintMat);
-        glint.position.set(ex + 0.022, 1.765, 0.495);
         const brow = new THREE.Mesh(SHARED_BROW_GEO, eyeMat);
         brow.position.set(ex, 1.85, 0.455);
         brow.rotation.z = ex > 0 ? -0.12 : 0.12;
-        bodyPivot.add(eye, glint, brow);
+        bodyPivot.add(eye, brow);
+
+        if (!isArenaCompact) {
+          const glint = new THREE.Mesh(SHARED_GLINT_GEO, glintMat);
+          glint.position.set(ex + 0.022, 1.765, 0.495);
+          bodyPivot.add(glint);
+        }
       });
 
       const smile = new THREE.Mesh(SHARED_SMILE_GEO, new THREE.MeshBasicMaterial({ color: 0xb91c1c }));
       smile.rotation.x = Math.PI;
       smile.position.set(0, 1.64, 0.465);
-
-      const blushMat = new THREE.MeshBasicMaterial({ color: 0xf48fb1 });
-      [-0.28, 0.28].forEach(bx => {
-        const blush = new THREE.Mesh(SHARED_BLUSH_GEO, blushMat);
-        blush.scale.set(1.1, 0.65, 0.5);
-        blush.position.set(bx, 1.64, 0.395);
-        bodyPivot.add(blush);
-      });
       bodyPivot.add(smile);
+
+      if (!isArenaCompact) {
+        const blushMat = new THREE.MeshBasicMaterial({ color: 0xf48fb1 });
+        [-0.28, 0.28].forEach(bx => {
+          const blush = new THREE.Mesh(SHARED_BLUSH_GEO, blushMat);
+          blush.scale.set(1.1, 0.65, 0.5);
+          blush.position.set(bx, 1.64, 0.395);
+          bodyPivot.add(blush);
+        });
+      }
 
       const tomatoStainGroup = new THREE.Group();
       tomatoStainGroup.visible = false;
@@ -2092,9 +2102,12 @@
         const cupR = new THREE.Mesh(cupGeo, cupMat);
         cupR.rotation.z = Math.PI / 2;
         cupR.position.set(0.56, 1.72, 0.02);
-        const mic = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.032, 0.36), new THREE.MeshLambertMaterial({ color: 0x334155 }));
-        mic.position.set(-0.51, 1.60, 0.24);
-        bodyPivot.add(arc, cupL, cupR, mic);
+        bodyPivot.add(arc, cupL, cupR);
+        if (!isArenaCompact) {
+          const mic = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.032, 0.36), new THREE.MeshLambertMaterial({ color: 0x334155 }));
+          mic.position.set(-0.51, 1.60, 0.24);
+          bodyPivot.add(mic);
+        }
       } else if (st.hat === 'crown') {
         const goldMat = new THREE.MeshLambertMaterial({ color: 0xfbbf24 });
         const crownBase = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.25, 0.19, 10), goldMat);
@@ -2153,6 +2166,14 @@
         );
         bag.position.set(0.72, 0.54, 0.14);
         bodyPivot.add(bag);
+        if (!isArenaCompact) {
+          const clasp = new THREE.Mesh(
+            new THREE.BoxGeometry(0.20, 0.07, 0.11),
+            new THREE.MeshLambertMaterial({ color: 0xfbbf24 })
+          );
+          clasp.position.set(0.72, 0.67, 0.14);
+          bodyPivot.add(clasp);
+        }
       } else if (st.accessory === 'laptop') {
         const base = new THREE.Mesh(
           new THREE.BoxGeometry(0.46, 0.045, 0.34),
@@ -2220,7 +2241,7 @@
         { x: 2.6, z: 3.0, st: { hair: 'spiky', hat: 'cap', outfit: 'aloha', color: 'sage', accessory: 'jetpack' } }
       ];
       spots.forEach((sp, idx) => {
-        const ch = createCharacterModel(sp.st, '', false);
+        const ch = createCharacterModel(sp.st, '', false, false, false);
         ch.root.position.set(sp.x, 0, sp.z);
         ch.root.rotation.y = Math.atan2(-sp.x, -sp.z);
         lobbyStageGroup.add(ch.root);
@@ -2253,7 +2274,7 @@
         podiumTrim.position.set(0, 0.22, 0);
         lobbyStageGroup.add(podium, podiumTrim);
 
-        const hero = createCharacterModel(state.playerStyle, displayName, true, false);
+        const hero = createCharacterModel(state.playerStyle, displayName, true, false, false);
         hero.root.position.set(0, 0.22, 0);
         hero.root.scale.setScalar(1.24);
         hero.root.rotation.y = state.stageRotationY;
@@ -2276,7 +2297,7 @@
       bigTrim.position.set(0, 0.24, -1.2);
       lobbyStageGroup.add(bigDeck, bigTrim);
 
-      const hero = createCharacterModel(state.playerStyle, `${state.isHost ? '👑' : '⭐'}${displayName}`, true, true);
+      const hero = createCharacterModel(state.playerStyle, `${state.isHost ? '👑' : '⭐'}${displayName}`, true, true, false);
       hero.root.position.set(0, 0.24, 0.45);
       hero.root.scale.setScalar(1.06);
       hero.root.rotation.y = state.stageRotationY;
@@ -2307,7 +2328,7 @@
       companions.forEach((comp, idx) => {
         if (idx >= arcSlots.length) return;
         const slot = arcSlots[idx];
-        const compObj = createCharacterModel(comp.style, comp.name, false, true);
+        const compObj = createCharacterModel(comp.style, comp.name, false, true, false);
         compObj.root.position.set(slot.x, 0.24, slot.z);
         compObj.root.scale.setScalar(0.96);
         compObj.root.rotation.y = slot.rot;
@@ -2350,10 +2371,22 @@
     bombDangerRing.visible = false;
     scene.add(bombPropGroup, bombDangerRing);
 
-    // ==================== 粒子特效與職場天降道具 ====================
+    // ==================== 零洩漏共用幾何與材質池 (Shared Particle & Shockwave Pool) ====================
     const PARTICLE_GEO = new THREE.SphereGeometry(0.14, 5, 5);
+    const SHOCKWAVE_GEO = new THREE.RingGeometry(0.3, 0.7, 24);
+    const particleMatCache = new Map();
+
+    function getCachedParticleMaterial(colorHex) {
+      let mat = particleMatCache.get(colorHex);
+      if (!mat) {
+        mat = new THREE.MeshBasicMaterial({ color: colorHex });
+        particleMatCache.set(colorHex, mat);
+      }
+      return mat;
+    }
+
     function spawnParticles(x, y, z, colorHex, count = 10, speed = 6) {
-      const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      const mat = getCachedParticleMaterial(colorHex);
       const actualCount = fighters.length >= 6 ? Math.ceil(count * 0.7) : count;
       for (let i = 0; i < actualCount; i++) {
         const mesh = new THREE.Mesh(PARTICLE_GEO, mat);
@@ -2364,6 +2397,7 @@
         fxGroup.add(mesh);
         particles.push({
           mesh,
+          isRing: false,
           vx: Math.cos(angle) * spd,
           vy: up,
           vz: Math.sin(angle) * spd,
@@ -2373,9 +2407,13 @@
     }
 
     function spawnShockwave(x, z, colorHex = 0x0284c7) {
-      const geo = new THREE.RingGeometry(0.3, 0.7, 24);
-      const mat = new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.88 });
-      const ring = new THREE.Mesh(geo, mat);
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.88
+      });
+      const ring = new THREE.Mesh(SHOCKWAVE_GEO, mat);
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(x, 0.15, z);
       fxGroup.add(ring);
@@ -2385,6 +2423,24 @@
         life: 0.42,
         maxLife: 0.42
       });
+    }
+
+    function syncEntitiesToCloud() {
+      if (!rtdb || !activeConnectedRoom || !state.isHost) return;
+      set(ref(rtdb, `rooms/${activeConnectedRoom}/entities`), {
+        i: activeItems.map(it => [
+          it.id,
+          it.type,
+          Math.round(it.x * 10) / 10,
+          Math.round(it.y * 10) / 10,
+          Math.round(it.z * 10) / 10
+        ]),
+        r: fileTraps.map(tr => [
+          tr.id,
+          Math.round(tr.x * 10) / 10,
+          Math.round(tr.z * 10) / 10
+        ])
+      }).catch(() => {});
     }
 
     const POWERUP_POOL = [
@@ -2423,6 +2479,7 @@
         z: pick.wz,
         mesh
       });
+      syncEntitiesToCloud();
     }
 
     function createFileTrapMesh(x, z) {
@@ -2442,6 +2499,7 @@
       const trapId = 'tr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       const mesh = createFileTrapMesh(x, z);
       fileTraps.push({ id: trapId, x, z, ownerId, mesh, timer: 16 });
+      syncEntitiesToCloud();
     }
 
     // ==================== 四階段流程切換與即時房間同步 ====================
@@ -2473,6 +2531,11 @@
     function clearBattleEntities() {
       while (entitiesGroup.children.length > 0) entitiesGroup.remove(entitiesGroup.children[0]);
       while (itemsGroup.children.length > 0) itemsGroup.remove(itemsGroup.children[0]);
+      for (let i = 0; i < particles.length; i++) {
+        if (particles[i].isRing && particles[i].mesh && particles[i].mesh.material) {
+          particles[i].mesh.material.dispose();
+        }
+      }
       while (fxGroup.children.length > 0) fxGroup.remove(fxGroup.children[0]);
       fighters = [];
       activeItems = [];
@@ -2480,6 +2543,12 @@
       particles = [];
       flyingTomatoes = [];
       lastBroadcastedTileStr = '';
+      lastSnapshotDigest = '';
+      lastDashText = '';
+      lastAliveText = '';
+      lastTimerText = '';
+      lastBombBannerText = '';
+      lastSpecLabelText = '';
       bombPropGroup.visible = false;
       bombDangerRing.visible = false;
       state.bomb = { holderId: null, timer: 15.0, cooldown: 0, respawnDelay: 0, tickAcc: 0 };
@@ -2877,7 +2946,7 @@
         handleIncomingRemotePos(snap.key, snap.val());
       });
 
-      // 5. 監聽針對自己的物理衝擊波事件（撞飛、震飛波、炸彈氣浪）
+      // 5. 監聽排隊式物理衝擊波事件（撞飛、震飛波、炸彈氣浪，讀後即刪絕不漏判）
       const impulseStartTs = Date.now() - 1000;
       impulseUnsubscribe = onChildAdded(ref(rtdb, `rooms/${code}/impulses/${myPlayerId}`), (snap) => {
         const imp = snap.val();
@@ -2885,10 +2954,12 @@
         const impKey = snap.key;
         if (handledImpulseIds.has(impKey)) return;
         handledImpulseIds.add(impKey);
+        remove(snap.ref).catch(() => {});
         const me = fighters.find(f => f.isLocalMe);
         if (me && me.alive) {
           me.vx += Number(imp.dvx) || 0;
           me.vz += Number(imp.dvz) || 0;
+          if (imp.hitBy) me.lastHitBy = imp.hitBy;
           if (imp.spin) me.spinTimer = Math.max(me.spinTimer, Number(imp.spin));
           me.squashY = 0.68;
           localDashGraceUntil = performance.now() + 320;
@@ -2905,7 +2976,14 @@
         applyHostSnapshot(s);
       });
 
-      // 7. 監聽地磚塌陷狀態
+      // 7. 監聽事件驅動型道具與陷阱狀態（僅在生成/拾取/觸發/過期時更新）
+      entitiesUnsubscribe = onValue(ref(rtdb, `rooms/${code}/entities`), (snap) => {
+        if (state.isHost) return;
+        const ent = snap.val() || {};
+        applyEntitiesState(ent);
+      });
+
+      // 8. 監聽地磚塌陷狀態
       tileStateUnsubscribe = onValue(ref(rtdb, `rooms/${code}/tileState`), (snap) => {
         if (state.isHost) return;
         const tStr = snap.val();
@@ -2925,7 +3003,7 @@
         }
       });
 
-      // 8. 監聽觀戰番茄事件
+      // 9. 監聽觀戰番茄事件
       const tomatoListenStart = Date.now() - 1000;
       tomatoUnsubscribe = onChildAdded(ref(rtdb, `rooms/${code}/tomatoEvents`), (snap) => {
         const ev = snap.val();
@@ -3397,10 +3475,15 @@
 
       holder.vy = 22;
       const ang = Math.random() * Math.PI * 2;
-      holder.vx = Math.cos(ang) * 16;
-      holder.vz = Math.sin(ang) * 16;
+      const blastVx = Math.cos(ang) * 16;
+      const blastVz = Math.sin(ang) * 16;
+      holder.vx = blastVx;
+      holder.vz = blastVz;
       holder.spinTimer = 3.0;
       holder.y = -0.5;
+      if (holder.isHuman && !holder.isLocalMe) {
+        sendKnockbackImpulse(holder.id, blastVx, blastVz, 3.0);
+      }
 
       fighters.forEach(other => {
         if (other.id === holder.id || !other.alive) return;
@@ -3409,8 +3492,13 @@
         const dist = Math.hypot(dx, dz);
         if (dist < 4.5 && dist > 0.01) {
           const push = (1 - dist / 4.5) * 14 + 4;
-          other.vx += (dx / dist) * push;
-          other.vz += (dz / dist) * push;
+          const dvx = (dx / dist) * push;
+          const dvz = (dz / dist) * push;
+          other.vx += dvx;
+          other.vz += dvz;
+          if (other.isHuman && !other.isLocalMe) {
+            sendKnockbackImpulse(other.id, dvx, dvz);
+          }
         }
       });
 
@@ -3494,6 +3582,7 @@
           await set(ref(rtdb, `rooms/${activeConnectedRoom}/pos`), null);
           await set(ref(rtdb, `rooms/${activeConnectedRoom}/impulses`), null);
           await set(ref(rtdb, `rooms/${activeConnectedRoom}/snapshot`), null);
+          await set(ref(rtdb, `rooms/${activeConnectedRoom}/entities`), null);
           await set(ref(rtdb, `rooms/${activeConnectedRoom}/tileState`), null);
           await set(ref(rtdb, `rooms/${activeConnectedRoom}/tomatoEvents`), null);
           await update(ref(rtdb, `rooms/${activeConnectedRoom}/meta`), {
@@ -3535,12 +3624,15 @@
 
       renderer.setPixelRatio(getOptimalPixelRatio());
 
+      const enableArenaLod = spawnedRoster.length >= 6;
+
       spawnedRoster.forEach((p) => {
         const sx = p.sx ?? 0;
         const sz = p.sz ?? 0;
         const isLocalMe = (p.id === myPlayerId);
+        const isArenaCompact = enableArenaLod && !isLocalMe;
 
-        const meshObj = createCharacterModel(p.style, p.name, isLocalMe, false);
+        const meshObj = createCharacterModel(p.style, p.name, isLocalMe, false, isArenaCompact);
         meshObj.root.position.set(sx, 0, sz);
         meshObj.root.rotation.y = Math.atan2(-sx, -sz);
         entitiesGroup.add(meshObj.root);
@@ -3596,13 +3688,13 @@
 
       document.getElementById('hud-room').textContent = state.roomCode;
       document.getElementById('hud-mode').textContent = isBomb ? '💣 炸彈模式' : '🥊 經典亂鬥';
-      document.getElementById('hud-alive').textContent = `${fighters.length}/${fighters.length}`;
-      document.getElementById('hud-timer').textContent = String(state.timeLeft);
+      setCachedText(document.getElementById('hud-alive'), `${fighters.length}/${fighters.length}`, 'alive');
+      setCachedText(document.getElementById('hud-timer'), String(state.timeLeft), 'timer');
 
       const bombBanner = document.getElementById('hud-bomb-banner');
       if (isBomb) {
         bombBanner.classList.remove('hidden');
-        bombBanner.textContent = '💣 準備派發炸彈...';
+        setCachedText(bombBanner, '💣 準備派發炸彈...', 'bomb');
       } else {
         bombBanner.classList.add('hidden');
       }
@@ -3892,7 +3984,7 @@
       const dashActive = me.dashTimer > 0 ? 1 : 0;
 
       const movedEnough = Math.hypot(rx - lastSentPosX, rz - lastSentPosZ) >= 0.04 || dashActive !== lastSentDashState;
-      const minInterval = movedEnough ? 95 : 420; // ~10.5 Hz 增量位置同步
+      const minInterval = movedEnough ? 95 : 420;
       if (!forceImmediate && (now - lastClientPosSent < minInterval)) return;
 
       lastClientPosSent = now;
@@ -3911,12 +4003,13 @@
       ]).catch(() => {});
     }
 
-    function sendKnockbackImpulse(targetPlayerId, dvx, dvz, spin = 0) {
+    function sendKnockbackImpulse(targetPlayerId, dvx, dvz, spin = 0, hitBy = '') {
       if (!rtdb || !activeConnectedRoom || !state.isHost || targetPlayerId === myPlayerId) return;
       push(ref(rtdb, `rooms/${activeConnectedRoom}/impulses/${targetPlayerId}`), {
         dvx: Math.round(dvx * 10) / 10,
         dvz: Math.round(dvz * 10) / 10,
         spin,
+        hitBy,
         ts: Date.now()
       }).catch(() => {});
     }
@@ -3924,7 +4017,7 @@
     function broadcastHostSnapshot() {
       if (!rtdb || !activeConnectedRoom || !state.isHost) return;
       const now = performance.now();
-      if (now - lastHostSnapSent < 85) return;
+      if (now - lastHostSnapSent < 100) return; // 10 Hz 節流
       lastHostSnapSent = now;
 
       // 緊湊陣列封包格式：[x, y, z, vx, vz, facing, scaleTarget, spinTimer, alive(0/1), elimOrder, kos]
@@ -3958,39 +4051,19 @@
         f: fPack
       };
 
-      if (activeItems.length > 0) {
-        payload.i = activeItems.map(it => [
-          it.id,
-          it.type,
-          Math.round(it.x * 10) / 10,
-          Math.round(it.y * 10) / 10,
-          Math.round(it.z * 10) / 10
-        ]);
-      }
-
-      if (fileTraps.length > 0) {
-        payload.r = fileTraps.map(tr => [
-          tr.id,
-          Math.round(tr.x * 10) / 10,
-          Math.round(tr.z * 10) / 10
-        ]);
-      }
-
       if (state.mode === 'bomb') {
         payload.b = [state.bomb.holderId || '', Math.round(state.bomb.timer * 10) / 10];
       }
 
+      const digest = JSON.stringify(payload);
+      if (digest === lastSnapshotDigest) return;
+      lastSnapshotDigest = digest;
+
       set(ref(rtdb, `rooms/${activeConnectedRoom}/snapshot`), payload).catch(() => {});
     }
 
-    function applyHostSnapshot(s) {
-      if (typeof s.t === 'number') {
-        state.timeLeft = s.t;
-        document.getElementById('hud-timer').textContent = String(state.timeLeft);
-      }
-
-      // 道具同步
-      const snapItems = Array.isArray(s.i) ? s.i : [];
+    function applyEntitiesState(ent) {
+      const snapItems = Array.isArray(ent.i) ? ent.i : [];
       const snapItemIds = new Set(snapItems.map(it => it[0]));
       for (let i = activeItems.length - 1; i >= 0; i--) {
         if (!snapItemIds.has(activeItems[i].id)) {
@@ -4012,8 +4085,7 @@
         localIt.mesh.position.set(x, y, z);
       });
 
-      // 陷阱同步
-      const snapTraps = Array.isArray(s.r) ? s.r : [];
+      const snapTraps = Array.isArray(ent.r) ? ent.r : [];
       const snapTrapIds = new Set(snapTraps.map(tr => tr[0]));
       for (let i = fileTraps.length - 1; i >= 0; i--) {
         if (!snapTrapIds.has(fileTraps[i].id)) {
@@ -4028,8 +4100,14 @@
           fileTraps.push({ id, x, z, mesh, timer: 16 });
         }
       });
+    }
 
-      // 角色狀態更新（結合 Dead Reckoning 速度外推目標點）
+    function applyHostSnapshot(s) {
+      if (typeof s.t === 'number') {
+        state.timeLeft = s.t;
+        setCachedText(document.getElementById('hud-timer'), String(state.timeLeft), 'timer');
+      }
+
       if (s.f) {
         fighters.forEach(f => {
           const arr = s.f[f.id];
@@ -4062,7 +4140,6 @@
             f.netY = sy;
             f.netZ = sz;
           } else if (!f.isHuman) {
-            // 機械人由房主控制，直接更新目標位置與速度
             f.netX = sx;
             f.netY = sy;
             f.netZ = sz;
@@ -4087,9 +4164,10 @@
           banner.className = `px-3 py-1 rounded-full border border-slate-400 shadow-sm text-xs font-extrabold whitespace-nowrap max-w-[94vw] truncate ${
             isMe ? 'bg-rose-600 text-white animate-urgent' : 'bg-amber-100 text-slate-950'
           }`;
-          banner.textContent = isMe
+          const bTxt = isMe
             ? `⚠️ 炸彈喺你頭頂！快撞人卸膊 (${Math.max(0, state.bomb.timer).toFixed(1)}s)`
             : `💣 炸彈持有者：${holder.name} (${Math.max(0, state.bomb.timer).toFixed(1)}s)`;
+          setCachedText(banner, bTxt, 'bomb');
         } else {
           bombPropGroup.visible = false;
           bombDangerRing.visible = false;
@@ -4116,9 +4194,9 @@
       if (!lbl) return;
       if (alive.length > 0) {
         const spec = alive[state.spectateIdx % alive.length];
-        lbl.textContent = `你已落樓打卡出局！正在觀戰：${spec.name}`;
+        setCachedText(lbl, `你已落樓打卡出局！正在觀戰：${spec.name}`, 'spec');
       } else {
-        lbl.textContent = '你已落樓打卡出局！';
+        setCachedText(lbl, '你已落樓打卡出局！', 'spec');
       }
     }
 
@@ -4298,14 +4376,9 @@
 
       const lookAheadX = f.x + Math.sin(f.facing) * 1.45;
       const lookAheadZ = f.z + Math.cos(f.facing) * 1.45;
-      let currentTile = null;
-      for (let i = 0; i < tiles.length; i++) {
-        const t = tiles[i];
-        if (Math.abs(f.x - t.wx) <= TILE_SIZE * 0.54 && Math.abs(f.z - t.wz) <= TILE_SIZE * 0.54) {
-          currentTile = t;
-          break;
-        }
-      }
+      const gx = Math.round(f.x / TILE_SIZE);
+      const gz = Math.round(f.z / TILE_SIZE);
+      const currentTile = tileGridMap.get(`${gx},${gz}`) || null;
 
       const aheadSafe = isOnSolidGround(lookAheadX, lookAheadZ);
       const onDangerTile = !currentTile || currentTile.status !== 'SOLID' || (currentTile.edgeDepth === 1 && Math.random() < 0.55);
@@ -4402,7 +4475,7 @@
     // ==================== 物理模擬與 60FPS 主迴圈 ====================
     function checkVictory() {
       const alive = fighters.filter(f => f.alive);
-      document.getElementById('hud-alive').textContent = `${alive.length}/${fighters.length}`;
+      setCachedText(document.getElementById('hud-alive'), `${alive.length}/${fighters.length}`, 'alive');
 
       if (alive.length <= 1 || state.timeLeft <= 0) {
         if (state.screen === 'GAMEOVER') return;
@@ -4470,7 +4543,7 @@
         if (state.bomb.respawnDelay > 0) {
           state.bomb.respawnDelay -= dt;
           banner.className = 'px-3 py-1 rounded-full border border-slate-400 shadow-sm text-xs font-extrabold whitespace-nowrap max-w-[94vw] truncate bg-amber-100 text-slate-950';
-          banner.textContent = '💣 準備派發下一顆炸彈...';
+          setCachedText(banner, '💣 準備派發下一顆炸彈...', 'bomb');
           if (state.bomb.respawnDelay <= 0) assignBombRandomly(true);
         }
         return;
@@ -4511,9 +4584,10 @@
       banner.className = `px-3 py-1 rounded-full border border-slate-400 shadow-sm text-xs font-extrabold whitespace-nowrap max-w-[94vw] truncate ${
         isMe ? 'bg-rose-600 text-white animate-urgent' : 'bg-amber-100 text-slate-950'
       }`;
-      banner.textContent = isMe
+      const bTxt = isMe
         ? `⚠️ 炸彈喺你頭頂！快撞人卸膊 (${Math.max(0, state.bomb.timer).toFixed(1)}s)`
         : `💣 炸彈持有者：${holder.name} (${Math.max(0, state.bomb.timer).toFixed(1)}s)`;
+      setCachedText(banner, bTxt, 'bomb');
 
       if (state.bomb.timer <= 0) explodeBomb();
     }
@@ -4566,7 +4640,7 @@
         state.elapsed += dt;
         const maxT = state.mode === 'bomb' ? 120 : 90;
         state.timeLeft = Math.max(0, maxT - Math.floor(state.elapsed));
-        document.getElementById('hud-timer').textContent = String(state.timeLeft);
+        setCachedText(document.getElementById('hud-timer'), String(state.timeLeft), 'timer');
 
         if (state.elapsed >= state.nextShrinkAt) {
           state.nextShrinkAt += state.mode === 'bomb' ? 13 : 10;
@@ -4601,6 +4675,7 @@
       });
 
       if (state.isHost) {
+        let entitiesDirty = false;
         for (let i = activeItems.length - 1; i >= 0; i--) {
           const it = activeItems[i];
           it.mesh.rotation.y += dt * 2.5;
@@ -4641,15 +4716,21 @@
                   const dist = Math.hypot(dx, dz);
                   if (dist < 5.5 && dist > 0.01) {
                     const push = (1 - dist / 5.5) * 19 + 6;
-                    o.vx += (dx / dist) * push;
-                    o.vz += (dz / dist) * push;
+                    const dvx = (dx / dist) * push;
+                    const dvz = (dz / dist) * push;
+                    o.vx += dvx;
+                    o.vz += dvz;
                     o.lastHitBy = f.id;
+                    if (o.isHuman && !o.isLocalMe) {
+                      sendKnockbackImpulse(o.id, dvx, dvz, 0, f.id);
+                    }
                   }
                 });
               }
 
               itemsGroup.remove(it.mesh);
               activeItems.splice(i, 1);
+              entitiesDirty = true;
               break;
             }
           }
@@ -4661,6 +4742,7 @@
           if (trap.timer <= 0) {
             itemsGroup.remove(trap.mesh);
             fileTraps.splice(i, 1);
+            entitiesDirty = true;
             continue;
           }
           for (let j = 0; j < fighters.length; j++) {
@@ -4671,13 +4753,19 @@
               f.vx *= 0.2;
               f.vz *= 0.2;
               if (f.isLocalMe) audio.slip();
+              if (f.isHuman && !f.isLocalMe) {
+                sendKnockbackImpulse(f.id, -f.vx * 0.8, -f.vz * 0.8, 1.5);
+              }
               spawnParticles(trap.x, 0.5, trap.z, 0xfef08a, 10, 4);
               itemsGroup.remove(trap.mesh);
               fileTraps.splice(i, 1);
+              entitiesDirty = true;
               break;
             }
           }
         }
+
+        if (entitiesDirty) syncEntitiesToCloud();
       } else {
         activeItems.forEach(it => {
           it.mesh.rotation.y += dt * 2.5;
@@ -4712,7 +4800,7 @@
         }
 
         if (f.isLocalMe) {
-          document.getElementById('dash-cd-text').textContent = f.dashCd > 0 ? `${f.dashCd.toFixed(1)}s` : 'READY';
+          setCachedText(document.getElementById('dash-cd-text'), f.dashCd > 0 ? `${f.dashCd.toFixed(1)}s` : 'READY', 'dash');
         }
 
         if (state.screen === 'PLAYING' && f.y >= -0.4 && f.spinTimer <= 0) {
@@ -4877,15 +4965,15 @@
                 b.vx += ix / b.mass;
                 b.vz += iz / b.mass;
 
-                if (a.isHuman && !a.isLocalMe) {
-                  sendKnockbackImpulse(a.id, -ix / a.mass, -iz / a.mass);
-                }
-                if (b.isHuman && !b.isLocalMe) {
-                  sendKnockbackImpulse(b.id, ix / b.mass, iz / b.mass);
-                }
-
                 if (aDash) b.lastHitBy = a.id;
                 if (bDash) a.lastHitBy = b.id;
+
+                if (a.isHuman && !a.isLocalMe) {
+                  sendKnockbackImpulse(a.id, -ix / a.mass, -iz / a.mass, 0, bDash ? b.id : '');
+                }
+                if (b.isHuman && !b.isLocalMe) {
+                  sendKnockbackImpulse(b.id, ix / b.mass, iz / b.mass, 0, aDash ? a.id : '');
+                }
 
                 a.squashY = 0.68;
                 b.squashY = 0.68;
@@ -4943,6 +5031,9 @@
         p.life -= dt;
         if (p.life <= 0) {
           fxGroup.remove(p.mesh);
+          if (p.isRing && p.mesh && p.mesh.material) {
+            p.mesh.material.dispose();
+          }
           particles.splice(i, 1);
           continue;
         }

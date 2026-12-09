@@ -1134,15 +1134,24 @@
     const nameplateLayer = document.getElementById('nameplate-layer');
     const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || ('ontouchstart' in window);
 
-    function getOptimalPixelRatio() {
-      if (isMobileDevice) return 1.0;
-      return Math.min(window.devicePixelRatio || 1, 1.25);
+    function getOptimalPixelRatio(inActiveMatch = false, squadCount = 1) {
+      const dpr = window.devicePixelRatio || 1;
+      if (inActiveMatch) {
+        return Math.min(dpr, squadCount >= 6 ? 1.2 : 1.35);
+      }
+      return Math.min(dpr, 1.5);
+    }
+
+    function syncAdaptivePixelRatio(inActiveMatch = false, squadCount = 1) {
+      if (!renderer) return;
+      renderer.setPixelRatio(getOptimalPixelRatio(inActiveMatch, squadCount));
+      renderer.setSize(window.innerWidth, window.innerHeight);
     }
 
     let renderer, scene, camera;
     try {
       renderer = new THREE.WebGLRenderer({ canvas, antialias: !isMobileDevice, powerPreference: 'high-performance' });
-      renderer.setPixelRatio(getOptimalPixelRatio());
+      renderer.setPixelRatio(getOptimalPixelRatio(false, 1));
       renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.shadowMap.enabled = false;
       renderer.toneMapping = THREE.NoToneMapping;
@@ -1168,7 +1177,7 @@
     sunLight.position.set(14, 28, 18);
     scene.add(sunLight);
 
-    const frontFillLight = new THREE.DirectionalLight(0xffffff, 0.55);
+    const frontFillLight = new THREE.DirectionalLight(0xffffff, 0.58);
     frontFillLight.position.set(0, 10, 18);
     scene.add(frontFillLight);
 
@@ -1565,7 +1574,7 @@
       }
     }
 
-    // ==================== 512x256 高清晰各向異性服裝貼圖生成器 ====================
+    // ==================== 1024x512 高清晰各向異性服裝貼圖生成器 ====================
     const pbrOutfitCache = {};
 
     function getTailoredOutfitMaps(outfitId, colObj) {
@@ -1573,268 +1582,271 @@
       if (pbrOutfitCache[key]) return pbrOutfitCache[key];
 
       const c = document.createElement('canvas');
-      c.width = 512;
-      c.height = 256;
+      c.width = 1024;
+      c.height = 512;
       const ctx = c.getContext('2d');
-      const cx = 256;
+      const cx = 512;
 
       if (outfitId === 'shirt') {
         ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(0, 0, 512, 256);
+        ctx.fillRect(0, 0, 1024, 512);
         ctx.fillStyle = '#e2e8f0';
-        ctx.fillRect(cx - 11, 0, 22, 256);
+        ctx.fillRect(cx - 22, 0, 44, 512);
 
-        [75, 115, 155, 195].forEach(by => {
+        [150, 230, 310, 390].forEach(by => {
           ctx.fillStyle = '#cbd5e1';
-          ctx.beginPath(); ctx.arc(cx, by, 3.8, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(cx, by, 7.6, 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = '#ffffff';
-          ctx.beginPath(); ctx.arc(cx - 0.6, by - 0.6, 2.8, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(cx - 1.2, by - 1.2, 5.6, 0, Math.PI * 2); ctx.fill();
         });
 
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(cx - 8, 22);
-        ctx.lineTo(cx + 8, 22);
-        ctx.lineTo(cx + 13, 182);
-        ctx.lineTo(cx, 202);
-        ctx.lineTo(cx - 13, 182);
+        ctx.moveTo(cx - 16, 44);
+        ctx.lineTo(cx + 16, 44);
+        ctx.lineTo(cx + 26, 364);
+        ctx.lineTo(cx, 404);
+        ctx.lineTo(cx - 26, 364);
         ctx.closePath();
         ctx.fillStyle = colObj.hexStr;
         ctx.fill();
         ctx.clip();
 
         ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 4.5;
-        for (let sy = 20; sy < 220; sy += 17) {
+        ctx.lineWidth = 9;
+        for (let sy = 40; sy < 440; sy += 34) {
           ctx.beginPath();
-          ctx.moveTo(cx - 24, sy);
-          ctx.lineTo(cx + 24, sy + 14);
+          ctx.moveTo(cx - 48, sy);
+          ctx.lineTo(cx + 48, sy + 28);
           ctx.stroke();
         }
         ctx.restore();
 
         ctx.strokeStyle = 'rgba(15, 23, 42, 0.32)';
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 3.2;
         ctx.stroke();
 
         ctx.strokeStyle = '#94a3b8';
-        ctx.lineWidth = 1.8;
-        ctx.strokeRect(cx + 29, 78, 29, 33);
+        ctx.lineWidth = 3.6;
+        ctx.strokeRect(cx + 58, 156, 58, 66);
         ctx.fillStyle = '#1e293b';
-        ctx.fillRect(cx + 36, 67, 3, 12);
+        ctx.fillRect(cx + 72, 134, 6, 24);
         ctx.fillStyle = '#f59e0b';
-        ctx.fillRect(cx + 42, 69, 3, 10);
+        ctx.fillRect(cx + 84, 138, 6, 20);
 
         ctx.strokeStyle = colObj.hexStr;
-        ctx.lineWidth = 3.5;
+        ctx.lineWidth = 7;
         ctx.beginPath();
-        ctx.moveTo(cx - 28, 0);
-        ctx.lineTo(cx - 44, 92);
+        ctx.moveTo(cx - 56, 0);
+        ctx.lineTo(cx - 88, 184);
         ctx.stroke();
 
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(cx - 57, 92, 27, 38);
+        ctx.fillRect(cx - 114, 184, 54, 76);
         ctx.strokeStyle = '#64748b';
-        ctx.lineWidth = 1.4;
-        ctx.strokeRect(cx - 57, 92, 27, 38);
+        ctx.lineWidth = 2.8;
+        ctx.strokeRect(cx - 114, 184, 54, 76);
         ctx.fillStyle = colObj.hexStr;
-        ctx.fillRect(cx - 57, 92, 27, 9);
+        ctx.fillRect(cx - 114, 184, 54, 18);
         ctx.fillStyle = '#94a3b8';
-        ctx.fillRect(cx - 52, 107, 17, 4);
-        ctx.fillRect(cx - 52, 115, 12, 3);
+        ctx.fillRect(cx - 104, 214, 34, 8);
+        ctx.fillRect(cx - 104, 230, 24, 6);
 
       } else if (outfitId === 'bosssuit') {
         ctx.fillStyle = '#1e293b';
-        ctx.fillRect(0, 0, 512, 256);
+        ctx.fillRect(0, 0, 1024, 512);
 
         ctx.strokeStyle = 'rgba(255,255,255,0.10)';
-        ctx.lineWidth = 1.2;
-        for (let sx = 0; sx < 512; sx += 9) {
-          ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, 256); ctx.stroke();
+        ctx.lineWidth = 2.4;
+        for (let sx = 0; sx < 1024; sx += 18) {
+          ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, 512); ctx.stroke();
         }
 
         ctx.fillStyle = '#f8fafc';
         ctx.beginPath();
-        ctx.moveTo(cx - 29, 0);
-        ctx.lineTo(cx + 29, 0);
-        ctx.lineTo(cx, 128);
+        ctx.moveTo(cx - 58, 0);
+        ctx.lineTo(cx + 58, 0);
+        ctx.lineTo(cx, 256);
         ctx.closePath();
         ctx.fill();
 
         ctx.fillStyle = colObj.hexStr;
         ctx.beginPath();
-        ctx.moveTo(cx - 14, 26); ctx.lineTo(cx, 33); ctx.lineTo(cx - 14, 40); ctx.closePath(); ctx.fill();
+        ctx.moveTo(cx - 28, 52); ctx.lineTo(cx, 66); ctx.lineTo(cx - 28, 80); ctx.closePath(); ctx.fill();
         ctx.beginPath();
-        ctx.moveTo(cx + 14, 26); ctx.lineTo(cx, 33); ctx.lineTo(cx + 14, 40); ctx.closePath(); ctx.fill();
+        ctx.moveTo(cx + 28, 52); ctx.lineTo(cx, 66); ctx.lineTo(cx + 28, 80); ctx.closePath(); ctx.fill();
 
         ctx.fillStyle = '#0f172a';
         ctx.beginPath();
-        ctx.moveTo(cx - 29, 0);
-        ctx.lineTo(cx - 48, 58);
-        ctx.lineTo(cx - 32, 65);
-        ctx.lineTo(cx - 44, 82);
-        ctx.lineTo(cx, 132);
+        ctx.moveTo(cx - 58, 0);
+        ctx.lineTo(cx - 96, 116);
+        ctx.lineTo(cx - 64, 130);
+        ctx.lineTo(cx - 88, 164);
+        ctx.lineTo(cx, 264);
         ctx.closePath();
         ctx.fill();
 
         ctx.beginPath();
-        ctx.moveTo(cx + 29, 0);
-        ctx.lineTo(cx + 48, 58);
-        ctx.lineTo(cx + 32, 65);
-        ctx.lineTo(cx + 44, 82);
-        ctx.lineTo(cx, 132);
+        ctx.moveTo(cx + 58, 0);
+        ctx.lineTo(cx + 96, 116);
+        ctx.lineTo(cx + 64, 130);
+        ctx.lineTo(cx + 88, 164);
+        ctx.lineTo(cx, 264);
         ctx.closePath();
         ctx.fill();
 
-        [-17, 17].forEach(bx => {
-          [142, 178].forEach(by => {
+        [-34, 34].forEach(bx => {
+          [284, 356].forEach(by => {
             ctx.fillStyle = '#fbbf24';
-            ctx.beginPath(); ctx.arc(cx + bx, by, 5, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(cx + bx, by, 10, 0, Math.PI * 2); ctx.fill();
             ctx.strokeStyle = '#92400e';
-            ctx.lineWidth = 1.2;
+            ctx.lineWidth = 2.4;
             ctx.stroke();
           });
         });
 
         ctx.fillStyle = colObj.secStr;
         ctx.beginPath();
-        ctx.moveTo(cx + 34, 88);
-        ctx.lineTo(cx + 46, 72);
-        ctx.lineTo(cx + 57, 85);
-        ctx.lineTo(cx + 64, 76);
-        ctx.lineTo(cx + 67, 90);
+        ctx.moveTo(cx + 68, 176);
+        ctx.lineTo(cx + 92, 144);
+        ctx.lineTo(cx + 114, 170);
+        ctx.lineTo(cx + 128, 152);
+        ctx.lineTo(cx + 134, 180);
         ctx.closePath();
         ctx.fill();
         ctx.strokeStyle = '#64748b';
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(cx + 32, 89, 37, 7);
+        ctx.lineWidth = 3.2;
+        ctx.strokeRect(cx + 64, 178, 74, 14);
 
       } else if (outfitId === 'plaid') {
         ctx.fillStyle = colObj.secStr;
-        ctx.fillRect(0, 0, 512, 256);
+        ctx.fillRect(0, 0, 1024, 512);
         ctx.fillStyle = colObj.hexStr;
         ctx.globalAlpha = 0.48;
-        for (let i = 0; i < 512; i += 24) ctx.fillRect(i, 0, 11, 256);
-        for (let j = 0; j < 256; j += 24) ctx.fillRect(0, j, 512, 11);
+        for (let i = 0; i < 1024; i += 48) ctx.fillRect(i, 0, 22, 512);
+        for (let j = 0; j < 512; j += 48) ctx.fillRect(0, j, 1024, 22);
         ctx.globalAlpha = 0.85;
         ctx.strokeStyle = '#1e293b';
-        ctx.lineWidth = 1.4;
-        for (let i = 5.5; i < 512; i += 24) {
-          ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 256); ctx.stroke();
+        ctx.lineWidth = 2.8;
+        for (let i = 11; i < 1024; i += 48) {
+          ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
         }
-        for (let j = 5.5; j < 256; j += 24) {
-          ctx.beginPath(); ctx.moveTo(0, j); ctx.lineTo(512, j); ctx.stroke();
+        for (let j = 11; j < 512; j += 48) {
+          ctx.beginPath(); ctx.moveTo(0, j); ctx.lineTo(1024, j); ctx.stroke();
         }
         ctx.globalAlpha = 1.0;
 
         ctx.fillStyle = colObj.secStr;
-        ctx.fillRect(cx - 9, 0, 18, 256);
-        [60, 100, 140, 180].forEach(by => {
+        ctx.fillRect(cx - 18, 0, 36, 512);
+        [120, 200, 280, 360].forEach(by => {
           ctx.fillStyle = '#1e293b';
-          ctx.beginPath(); ctx.arc(cx, by, 3, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(cx, by, 6, 0, Math.PI * 2); ctx.fill();
         });
 
         ctx.strokeStyle = '#334155';
-        ctx.lineWidth = 17;
+        ctx.lineWidth = 34;
         ctx.beginPath();
-        ctx.moveTo(cx - 68, 0);
-        ctx.lineTo(cx + 82, 256);
+        ctx.moveTo(cx - 136, 0);
+        ctx.lineTo(cx + 164, 512);
         ctx.stroke();
 
         ctx.strokeStyle = '#94a3b8';
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([5, 3]);
+        ctx.lineWidth = 3.2;
+        ctx.setLineDash([10, 6]);
         ctx.beginPath();
-        ctx.moveTo(cx - 68, 0);
-        ctx.lineTo(cx + 82, 256);
+        ctx.moveTo(cx - 136, 0);
+        ctx.lineTo(cx + 164, 512);
         ctx.stroke();
         ctx.setLineDash([]);
 
       } else if (outfitId === 'hrsuit') {
         ctx.fillStyle = colObj.hexStr;
-        ctx.fillRect(0, 0, 512, 256);
+        ctx.fillRect(0, 0, 1024, 512);
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.moveTo(cx - 28, 0);
-        ctx.lineTo(cx + 28, 0);
-        ctx.lineTo(cx, 110);
+        ctx.moveTo(cx - 56, 0);
+        ctx.lineTo(cx + 56, 0);
+        ctx.lineTo(cx, 220);
         ctx.closePath();
         ctx.fill();
 
         ctx.fillStyle = '#f43f5e';
         ctx.beginPath();
-        ctx.ellipse(cx - 12, 46, 12, 6.5, -0.35, 0, Math.PI * 2);
+        ctx.ellipse(cx - 24, 92, 24, 13, -0.35, 0, Math.PI * 2);
         ctx.fill();
         ctx.beginPath();
-        ctx.ellipse(cx + 12, 46, 12, 6.5, 0.35, 0, Math.PI * 2);
+        ctx.ellipse(cx + 24, 92, 24, 13, 0.35, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillRect(cx - 7, 48, 5.5, 28);
-        ctx.fillRect(cx + 1.5, 48, 5.5, 28);
+        ctx.fillRect(cx - 14, 96, 11, 56);
+        ctx.fillRect(cx + 3, 96, 11, 56);
         ctx.fillStyle = '#be123c';
-        ctx.beginPath(); ctx.arc(cx, 46, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(cx, 92, 10, 0, Math.PI * 2); ctx.fill();
 
-        [128, 162, 198].forEach(by => {
+        [256, 324, 396].forEach(by => {
           ctx.fillStyle = '#fef9c3';
-          ctx.beginPath(); ctx.arc(cx, by, 4.5, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(cx, by, 9, 0, Math.PI * 2); ctx.fill();
           ctx.strokeStyle = '#ca8a04';
-          ctx.lineWidth = 1.2;
+          ctx.lineWidth = 2.4;
           ctx.stroke();
         });
 
       } else if (outfitId === 'pantry') {
         ctx.fillStyle = colObj.hexStr;
-        ctx.fillRect(0, 0, 512, 256);
+        ctx.fillRect(0, 0, 1024, 512);
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(cx - 48, 0, 14, 88);
-        ctx.fillRect(cx + 34, 0, 14, 88);
-        ctx.fillRect(cx - 88, 82, 176, 174);
+        ctx.fillRect(cx - 96, 0, 28, 176);
+        ctx.fillRect(cx + 68, 0, 28, 176);
+        ctx.fillRect(cx - 176, 164, 352, 348);
         ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(cx - 88, 82, 176, 174);
+        ctx.lineWidth = 4;
+        ctx.strokeRect(cx - 176, 164, 352, 348);
 
         ctx.fillStyle = colObj.secStr;
-        ctx.fillRect(cx - 42, 125, 84, 56);
+        ctx.fillRect(cx - 84, 250, 168, 112);
         ctx.strokeStyle = colObj.hexStr;
-        ctx.lineWidth = 2;
-        ctx.strokeRect(cx - 42, 125, 84, 56);
+        ctx.lineWidth = 4;
+        ctx.strokeRect(cx - 84, 250, 168, 112);
 
-        for (let px = cx - 75; px <= cx + 75; px += 15) {
-          ctx.beginPath(); ctx.moveTo(px, 192); ctx.lineTo(px, 256); ctx.stroke();
+        for (let px = cx - 150; px <= cx + 150; px += 30) {
+          ctx.beginPath(); ctx.moveTo(px, 384); ctx.lineTo(px, 512); ctx.stroke();
         }
 
       } else if (outfitId === 'aloha') {
         ctx.fillStyle = colObj.hexStr;
-        ctx.fillRect(0, 0, 512, 256);
+        ctx.fillRect(0, 0, 1024, 512);
         const leafColors = ['#fef08a', '#bbf7d0', '#ffffff', '#fed7aa'];
         for (let k = 0; k < 56; k++) {
-          const lx = (k * 69) % 490 + 11;
-          const ly = (k * 45) % 235 + 10;
+          const lx = (k * 138) % 980 + 22;
+          const ly = (k * 90) % 470 + 20;
           ctx.save();
           ctx.translate(lx, ly);
           ctx.rotate((k * 0.85) % Math.PI);
           ctx.fillStyle = leafColors[k % leafColors.length];
           ctx.beginPath();
-          ctx.ellipse(0, 0, 12, 5, 0, 0, Math.PI * 2);
+          ctx.ellipse(0, 0, 24, 10, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
         ctx.fillStyle = '#f8dec0';
         ctx.beginPath();
-        ctx.moveTo(cx - 22, 0);
-        ctx.lineTo(cx + 22, 0);
-        ctx.lineTo(cx, 62);
+        ctx.moveTo(cx - 44, 0);
+        ctx.lineTo(cx + 44, 0);
+        ctx.lineTo(cx, 124);
         ctx.closePath();
         ctx.fill();
 
-        [78, 118, 158, 198].forEach(by => {
+        [156, 236, 316, 396].forEach(by => {
           ctx.fillStyle = '#78350f';
-          ctx.beginPath(); ctx.arc(cx, by, 4, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(cx, by, 8, 0, Math.PI * 2); ctx.fill();
         });
       }
 
       const map = new THREE.CanvasTexture(c);
       map.colorSpace = THREE.SRGBColorSpace;
-      map.anisotropy = 4;
+      map.anisotropy = Math.min(4, renderer ? renderer.capabilities.getMaxAnisotropy() : 4);
+      map.minFilter = THREE.LinearMipmapLinearFilter;
+      map.magFilter = THREE.LinearFilter;
+      map.needsUpdate = true;
       const result = { map };
       pbrOutfitCache[key] = result;
       return result;
@@ -1924,7 +1936,11 @@
       });
 
       const maps = getTailoredOutfitMaps(st.outfit, col);
-      const torsoMat = new THREE.MeshLambertMaterial({ map: maps.map });
+      const torsoMat = new THREE.MeshPhongMaterial({
+        map: maps.map,
+        shininess: 14,
+        specular: 0x222222
+      });
 
       const torsoCyl = new THREE.Mesh(SHARED_TORSO_GEO, torsoMat);
       torsoCyl.position.y = 0.89;
@@ -2580,7 +2596,7 @@
       state.npcs = [];
       hideAllScreens();
       clearBattleEntities();
-      renderer.setPixelRatio(getOptimalPixelRatio());
+      syncAdaptivePixelRatio(false, 1);
       document.getElementById('screen-cover').classList.remove('hidden');
       buildRealisticOffice();
       setupCoverBackground();
@@ -2593,6 +2609,7 @@
       state.lobbyStatus = 'restyling';
       hideAllScreens();
       clearBattleEntities();
+      syncAdaptivePixelRatio(false, 1);
       document.getElementById('screen-setup').classList.remove('hidden');
 
       if (activeConnectedRoom && rtdb) {
@@ -3033,7 +3050,7 @@
       state.lobbyStatus = 'ready';
       hideAllScreens();
       clearBattleEntities();
-      renderer.setPixelRatio(getOptimalPixelRatio());
+      syncAdaptivePixelRatio(false, 1);
       document.getElementById('screen-lobby').classList.remove('hidden');
 
       if (activeConnectedRoom && rtdb) {
@@ -3622,7 +3639,7 @@
       handledImpulseIds.clear();
       elimCounter = 0;
 
-      renderer.setPixelRatio(getOptimalPixelRatio());
+      syncAdaptivePixelRatio(true, spawnedRoster.length);
 
       const enableArenaLod = spawnedRoster.length >= 6;
 
@@ -5089,8 +5106,8 @@
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(getOptimalPixelRatio());
-      renderer.setSize(window.innerWidth, window.innerHeight);
+      const inMatch = state.screen === 'PLAYING' || state.screen === 'COUNTDOWN';
+      syncAdaptivePixelRatio(inMatch, fighters.length || 1);
     });
 
     let prevTime = performance.now();

@@ -8,7 +8,7 @@
 <meta name="description" content="18:00 準時收工！打卡走人！" />
 <meta name="theme-color" content="#dce8f4" />
 
-<!-- Open Graph / WhatsApp / Telegram / Instagram 分享預覽圖卡（請將 16:9 封面圖上傳至 GitHub 根目錄並替換下方網址與檔名） -->
+<!-- Open Graph / WhatsApp / Telegram / Instagram 分享預覽圖卡 -->
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="辦公室大亂鬥" />
 <meta property="og:title" content="🏢 辦公室大亂鬥" />
@@ -61,8 +61,9 @@
       position: fixed;
       inset: 0;
       z-index: 1;
+      touch-action: none;
     }
-    /* Retina 視網膜級清晰 HTML 2D 名牌覆蓋層 */
+    /* Retina 視網膜度清晰 HTML 2D 名牌覆蓋層 */
     #nameplate-layer {
       position: fixed;
       inset: 0;
@@ -268,7 +269,7 @@
   <!-- 全螢幕高清 3D 寫字樓畫布 -->
   <canvas id="game-canvas"></canvas>
 
-  <!-- Retina 視網膜級清晰 HTML 2D 名牌覆蓋層 -->
+  <!-- Retina 視網膜度清晰 HTML 2D 名牌覆蓋層 -->
   <div id="nameplate-layer"></div>
 
   <!-- 觀戰番茄命中 & 勝利彩紙特效層 -->
@@ -294,7 +295,7 @@
             辦公室大亂鬥
           </h1>
           <div class="inline-block bg-rose-600 text-white text-sm sm:text-lg font-extrabold px-4 py-0.5 rounded-xl mt-2 tracking-wider whitespace-nowrap">
-            邊個要OT？
+            邊個要 OT？！
           </div>
         </div>
       </div>
@@ -340,22 +341,22 @@
         </div>
         <div class="flex items-start gap-2.5 bg-slate-50 p-2.5 rounded-2xl border border-slate-200/80">
           <span class="text-lg shrink-0">🕹️</span>
-          <div><span class="text-slate-900 font-extrabold">移動與衝撞：</span>單指滑動畫面（或 WASD/方向鍵）控制走位，點擊右下角「💥 衝撞」（或空白鍵）將同事撞出辦公地毯！</div>
+          <div><span class="text-slate-900 font-extrabold">移動與衝撞：</span>單指滑動畫面（或 WASD/方向鍵）控制走位，點擊右下角「💥 衝撞」（或空白鍵）將同事撞出辦公地氈！</div>
         </div>
         <div class="flex items-start gap-2.5 bg-amber-50/90 p-2.5 rounded-2xl border border-amber-200">
           <span class="text-lg shrink-0">🥊</span>
-          <div><span class="text-amber-900 font-extrabold">模式一｜經典推推樂：</span>外圍地毯會隨時間局部維修塌陷（中空回字形連中庭內圍亦會塌陷），留到最後準時打卡走人即勝！</div>
+          <div><span class="text-amber-900 font-extrabold">模式一｜經典推推樂：</span>外圍地氈會隨時間局部維修塌陷（中空回字形連中庭內圈亦會塌陷），留到最後準時打卡走人即勝！</div>
         </div>
         <div class="flex items-start gap-2.5 bg-rose-50/90 p-2.5 rounded-2xl border border-rose-200">
           <span class="text-lg shrink-0">💣</span>
-          <div><span class="text-rose-900 font-extrabold">模式二｜炸彈模式：</span>頭頂倒數 15 秒老細急件炸彈，持有者跑速提升 28%，撞向同事即可卸膊過戶，倒數歸零即炸飛出局！</div>
+          <div><span class="text-rose-900 font-extrabold">模式二｜炸彈模式：</span>頭頂倒數 15 秒老闆急件炸彈，持有者跑速提升 28%，撞向同事即可卸膊過戶，倒數歸零即炸飛出局！</div>
         </div>
         <div class="bg-sky-50/80 p-2.5 rounded-2xl border border-sky-200">
           <div class="text-xs font-extrabold text-sky-900 mb-1">職場天降道具：</div>
           <div class="grid grid-cols-3 gap-1.5 text-[11px] font-extrabold text-slate-800 text-center">
-            <div class="bg-white py-1.5 px-1 rounded-xl border border-slate-200">☕ 雙倍齋啡變大</div>
+            <div class="bg-white py-1.5 px-1 rounded-xl border border-slate-200">☕ 雙倍咖啡變大</div>
             <div class="bg-white py-1.5 px-1 rounded-xl border border-slate-200">📁 File夾滑倒陷阱</div>
-            <div class="bg-white py-1.5 px-1 rounded-xl border border-slate-200">📢 老細怒吼震飛波</div>
+            <div class="bg-white py-1.5 px-1 rounded-xl border border-slate-200">📢 老闆怒吼震飛波</div>
           </div>
         </div>
       </div>
@@ -387,7 +388,7 @@
       <div id="setup-room-box" class="pointer-events-auto crisp-card rounded-2xl p-2.5 flex items-center justify-between gap-2"></div>
     </div>
 
-    <!-- 中間 3D 試身舞台拖曳區 -->
+    <!-- 中間 3D 試身舞台拖拽區 -->
     <div id="setup-drag-zone" class="pointer-events-auto flex-1 w-full flex flex-col items-center justify-end pb-1.5">
       <div class="crisp-pill text-[11px] font-extrabold text-slate-700 px-3 py-0.5 rounded-full">
         ↔️ 左右滑動 360° 檢視剪裁與服飾細節
@@ -510,7 +511,7 @@
               <span class="text-base shrink-0">🥊</span>
               <div class="min-w-0">
                 <div class="text-xs font-black leading-tight truncate">經典推推樂</div>
-                <div class="text-[9px] font-semibold opacity-80 truncate">撞飛同事唔使OT</div>
+                <div class="text-[9px] font-semibold opacity-80 truncate">撞飛同事迫使 OT</div>
               </div>
             </button>
 
@@ -526,7 +527,7 @@
 
         <div class="grid grid-cols-12 gap-2 items-stretch">
           <button id="btn-lobby-restyle" type="button" class="col-span-4 game-btn bg-slate-100 hover:bg-slate-200 text-slate-900 rounded-xl py-2.5 px-2 flex items-center justify-center gap-1 text-xs font-extrabold whitespace-nowrap">
-            <span>👕</span> <span>修改造型</span>
+            <span>👔</span> <span>修改造型</span>
           </button>
 
           <button id="btn-play-now" type="button" class="col-span-8 gold-cta-btn rounded-xl py-2.5 px-3 flex items-center justify-center gap-2 text-slate-950">
@@ -570,11 +571,11 @@
       </div>
 
       <div id="hud-buff-banner" class="hidden bg-amber-800 text-white px-3 py-1 rounded-full text-xs font-bold shadow-sm whitespace-nowrap animate-bounce">
-        ☕ 雙倍齋啡生效中！體型與撞擊力倍增！
+        ☕ 雙倍咖啡生效中！體型與撞擊力倍增！
       </div>
 
       <div id="hud-shrink-banner" class="hidden bg-rose-600 text-white text-xs font-bold px-3 py-1 rounded-full shadow-sm whitespace-nowrap animate-pulse">
-        ⚠️ 外圍辦公地毯維修塌陷中！
+        ⚠️ 外圍辦公地氈維修塌陷中！
       </div>
     </div>
 
@@ -584,8 +585,8 @@
         <div id="joystick-knob" class="w-11 h-11 rounded-full bg-slate-900 border-2 border-white shadow-md absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"></div>
       </div>
 
-      <!-- 右下角加速轉向衝撞按鈕（附帶智能 15 度輔助瞄準） -->
-      <button id="btn-dash" type="button" class="pointer-events-auto fixed bottom-6 right-5 z-20 rounded-full bg-gradient-to-b from-slate-700 to-slate-900 border-2 border-white shadow-[0_6px_16px_rgba(15,23,42,0.35)] active:translate-y-1 flex flex-col items-center justify-center text-white" style="width: 86px; height: 86px;">
+      <!-- 右下角加速轉向衝撞按鈕（附帶智能 15 度輔助瞄準與 touch-none） -->
+      <button id="btn-dash" type="button" class="pointer-events-auto touch-none fixed bottom-6 right-5 z-20 rounded-full bg-gradient-to-b from-slate-700 to-slate-900 border-2 border-white shadow-[0_6px_16px_rgba(15,23,42,0.35)] active:translate-y-1 flex flex-col items-center justify-center text-white" style="width: 86px; height: 86px;">
         <span class="text-2xl leading-none">💥</span>
         <span class="font-extrabold text-xs tracking-wider mt-0.5">衝撞</span>
         <span id="dash-cd-text" class="text-[10px] font-bold text-amber-300">READY</span>
@@ -593,8 +594,8 @@
     </div>
   </div>
 
-  <!-- 全螢幕左側觸控移動感應區 -->
-  <div id="joystick-zone" class="hidden fixed top-14 bottom-0 left-0 w-3/5 z-15"></div>
+  <!-- 全螢幕左側觸控移動感應區：修正 z-[15] 層級高於畫布並啟用 touch-none -->
+  <div id="joystick-zone" class="hidden fixed top-14 bottom-0 left-0 w-3/5 z-[15] touch-none"></div>
 
   <!-- 淘汰後置中觀戰列（僅保留切換視角與掟番茄兩顆按鈕） -->
   <div id="spectator-bar" class="hidden">
@@ -626,7 +627,7 @@
         MVP • 18:00 準時收工總冠軍
       </div>
       <h2 id="winner-title" class="text-2xl sm:text-3xl font-black text-slate-900 mt-0.5 mb-1">準時收工王</h2>
-      <p id="winner-desc" class="text-xs font-semibold text-slate-600 mb-3">成功準時打卡走人，其他同事留低OT！</p>
+      <p id="winner-desc" class="text-xs font-semibold text-slate-600 mb-3">成功準時打卡走人，其他同事留低 OT！</p>
 
       <div id="final-ranking" class="bg-slate-100 border border-slate-200 rounded-2xl p-2.5 mb-4 space-y-1.5 max-h-44 overflow-y-auto text-left"></div>
 
@@ -1045,24 +1046,24 @@
     const HEADGEAR_LIST = [
       { id: 'none', name: '無頭飾', emoji: '✨' },
       { id: 'headset', name: '耳機麥克風', emoji: '🎧' },
-      { id: 'glasses', name: '金絲眼鏡', emoji: '👓' },
-      { id: 'crown', name: '老細皇冠', emoji: '👑' },
+      { id: 'glasses', name: '金屬眼鏡', emoji: '👓' },
+      { id: 'crown', name: '老闆皇冠', emoji: '👑' },
       { id: 'cap', name: '棒球鴨舌帽', emoji: '🧢' },
       { id: 'catears', name: '貓耳頭箍', emoji: '🐱' }
     ];
 
     const OUTFIT_LIST = [
-      { id: 'shirt', name: '商務恤衫領帶', emoji: '👔' },
+      { id: 'shirt', name: '商務襯衫領帶', emoji: '👔' },
       { id: 'bosssuit', name: '雙排扣西裝', emoji: '🕴️' },
-      { id: 'plaid', name: 'IT英倫格紋', emoji: '🧑‍💻' },
-      { id: 'hrsuit', name: 'HR絲巾套裝', emoji: '👩‍💼' },
+      { id: 'plaid', name: 'IT英倫格仔', emoji: '🧑‍💻' },
+      { id: 'hrsuit', name: 'HR緞帶套裝', emoji: '👩‍💼' },
       { id: 'pantry', name: '茶水百褶圍裙', emoji: '☕' },
-      { id: 'aloha', name: '周五花恤衫', emoji: '🌴' }
+      { id: 'aloha', name: '周五花襯衫', emoji: '🌺' }
     ];
 
     const COLOR_LIST = [
       { id: 'navy', name: '商務深藍', hex: '#1e3a5f', primary: 0x1e3a5f, secondary: 0xdbeafe, accent: 0x3b6998, hexStr: '#1e3a5f', secStr: '#dbeafe' },
-      { id: 'terracotta', name: '暖陶磚紅', hex: '#a8442a', primary: 0xa8442a, secondary: 0xfee2e2, accent: 0xd96b4e, hexStr: '#a8442a', secStr: '#fee2e2' },
+      { id: 'terracotta', name: '暖陽磚紅', hex: '#a8442a', primary: 0xa8442a, secondary: 0xfee2e2, accent: 0xd96b4e, hexStr: '#a8442a', secStr: '#fee2e2' },
       { id: 'sage', name: '森林鼠尾草', hex: '#2e5a44', primary: 0x2e5a44, secondary: 0xd1fae5, accent: 0x4f866b, hexStr: '#2e5a44', secStr: '#d1fae5' },
       { id: 'rose', name: '酒紅玫瑰', hex: '#8c334c', primary: 0x8c334c, secondary: 0xfce7f3, accent: 0xbe5673, hexStr: '#8c334c', secStr: '#fce7f3' },
       { id: 'mustard', name: '英倫駝棕', hex: '#94631e', primary: 0x94631e, secondary: 0xfef3c7, accent: 0xc28a3a, hexStr: '#94631e', secStr: '#fef3c7' },
@@ -1080,7 +1081,7 @@
 
     const NPC_NAMES = [
       'OT王阿明', '茶水間芬姐', 'HR陳小姐', 'IT部Ken',
-      '老細Michael', '實習生Jason', '會計部May', 'Sales阿強'
+      '老闆Michael', '實習生Jason', '會計部May', 'Sales阿強'
     ];
 
     function randomOutfit() {
@@ -1195,7 +1196,7 @@
     let stageHeroMesh = null;
     let stageTrackers = [];
 
-    // ==================== Retina 視網膜級 2D 名牌系統 ====================
+    // ==================== Retina 視網膜度 2D 名牌系統 ====================
     function clearNameplates() {
       nameplateLayer.innerHTML = '';
       stageTrackers = [];
@@ -1261,7 +1262,7 @@
       }
     }
 
-    // ==================== 寫實地毯、木紋、黃黑警示條與白板貼圖 ====================
+    // ==================== 寫實地氈、木紋、黑黃警示條與白板貼圖 ====================
     function createCarpetTexture(baseHex, weaveHex) {
       const c = document.createElement('canvas');
       c.width = 128;
@@ -2439,7 +2440,7 @@
       });
     }
 
-    // ==================== 建構 3D 急件炸彈（5:59pm 老細急件） ====================
+    // ==================== 建構 3D 急件炸彈（5:59pm 老闆急件） ====================
     const bombPropGroup = new THREE.Group();
     const bombSphere = new THREE.Mesh(
       new THREE.SphereGeometry(0.46, 20, 16),
@@ -2686,7 +2687,7 @@
             <div class="text-sm font-black text-slate-900">房號 #${state.roomCode}（${state.isHost ? '你是房主' : '已入房'}）</div>
           </div>
           <span class="bg-amber-100 border border-amber-300 text-amber-900 font-extrabold text-[11px] px-2.5 py-1 rounded-xl shrink-0">
-            👕 換裝中
+            👔 換裝中
           </span>
         `;
       } else if (state.setupIntent === 'create') {
@@ -2891,7 +2892,6 @@
         const botsObj = data.bots || {};
         const allBotsList = Object.values(botsObj);
 
-        // UAT 修復 3：併發滿房（8 人上限）原子守衛，若超過 8 人自動移出最晚加入的玩家
         if (allHumans.length + allBotsList.length > 8) {
           const overflowCount = (allHumans.length + allBotsList.length) - 8;
           const newestHumans = allHumans.slice(-overflowCount);
@@ -2995,7 +2995,7 @@
       }).catch(() => {});
     }
 
-    // 3. 直覺式房間大廳（UAT 修復 1：返回大廳時強制根據最新房間狀態重繪 3D 場地與成員）
+    // 3. 直覺式房間大廳
     function enterRoomLobby() {
       state.screen = 'LOBBY';
       state.lobbyStatus = 'ready';
@@ -3074,7 +3074,6 @@
       const chipsBox = document.getElementById('lobby-roster-chips');
       chipsBox.innerHTML = '';
 
-      // 1. 自己（真人 + 已就緒狀態標籤）
       const myCol = COLOR_LIST.find(c => c.id === state.playerStyle.color) || COLOR_LIST[0];
       const meChip = document.createElement('div');
       meChip.className = 'bg-amber-100 border border-amber-400 rounded-xl px-2 py-1.5 flex items-center gap-1.5 min-w-0';
@@ -3086,7 +3085,6 @@
       `;
       chipsBox.appendChild(meChip);
 
-      // 2. 其他在線真實玩家（顯示「已就緒 / 換裝中」狀態標籤）
       state.remoteHumans.forEach((h) => {
         const hCol = COLOR_LIST.find(c => c.id === (h.style && h.style.color)) || COLOR_LIST[0];
         const isHHost = h.id === state.hostId;
@@ -3104,7 +3102,6 @@
         chipsBox.appendChild(hChip);
       });
 
-      // 3. 機械人
       state.npcs.forEach((npc, idx) => {
         const nCol = COLOR_LIST.find(c => c.id === npc.style.color) || COLOR_LIST[0];
         const chip = document.createElement('div');
@@ -3259,7 +3256,7 @@
 
     document.getElementById('btn-copy-room').onclick = () => {
       audio.beep(660, 0.1);
-      const text = `入房一齊玩《辦公室大亂鬥：邊個要OT？》！會議室房號：#${state.roomCode}`;
+      const text = `入房一齊玩《辦公室大亂鬥：邊個要OT？！》！會議室房號：#${state.roomCode}`;
       const tmp = document.createElement('input');
       tmp.value = text;
       document.body.appendChild(tmp);
@@ -3308,7 +3305,7 @@
 
     document.getElementById('btn-mode-classic').onclick = () => {
       if (!state.isHost) {
-        showToast('只有房主可以切換競賽模式喔！');
+        showToast('只有房主可以切換競賽模式哦！');
         return;
       }
       audio.beep(640, 0.09);
@@ -3318,7 +3315,7 @@
     };
     document.getElementById('btn-mode-bomb').onclick = () => {
       if (!state.isHost) {
-        showToast('只有房主可以切換競賽模式喔！');
+        showToast('只有房主可以切換競賽模式哦！');
         return;
       }
       audio.beep(680, 0.09);
@@ -3330,7 +3327,7 @@
     document.querySelectorAll('.map-size-btn').forEach(btn => {
       btn.onclick = () => {
         if (!state.isHost) {
-          showToast('只有房主可以調整場地大小喔！');
+          showToast('只有房主可以調整場地大小哦！');
           return;
         }
         audio.beep(620, 0.08);
@@ -3344,7 +3341,7 @@
     document.querySelectorAll('.map-shape-btn').forEach(btn => {
       btn.onclick = () => {
         if (!state.isHost) {
-          showToast('只有房主可以切換辦公室形狀喔！');
+          showToast('只有房主可以切換辦公室形狀哦！');
           return;
         }
         audio.beep(660, 0.08);
@@ -3462,7 +3459,7 @@
         }
       });
 
-      showToast(`💥 BOOM！${holder.name} 抱住炸彈飛出辦公室要OT啦！`);
+      showToast(`💥 BOOM！${holder.name} 抱住炸彈飛出辦公室要 OT 啦！`);
       state.bomb.respawnDelay = 1.5;
     }
 
@@ -3701,7 +3698,6 @@
       hostInitiateMatch();
     };
 
-    // 體驗優化 3：對戰中「離開」按鈕二次確認防誤觸
     document.getElementById('btn-leave-match').onclick = () => {
       if (state.screen === 'PLAYING' || state.screen === 'COUNTDOWN') {
         if (!leaveConfirmArmed) {
@@ -3774,12 +3770,13 @@
       moveStick(t.clientX, t.clientY);
     }, { passive: false });
 
-    joyZone.addEventListener('touchmove', (e) => {
-      e.preventDefault();
-      if (!ctrl.active) return;
+    // 全域監聽 touchmove 與 touchend，手指滑出左側區域或於任意位置放開皆能精準追蹤與重置
+    window.addEventListener('touchmove', (e) => {
+      if (!ctrl.active || ctrl.touchId === null) return;
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         if (t.identifier === ctrl.touchId) {
+          e.preventDefault();
           moveStick(t.clientX, t.clientY);
           break;
         }
@@ -3794,8 +3791,18 @@
       joyBase.classList.add('hidden');
       joyKnob.style.transform = 'translate(-50%, -50%)';
     }
-    joyZone.addEventListener('touchend', resetStick);
-    joyZone.addEventListener('touchcancel', resetStick);
+
+    function handleTouchEnd(e) {
+      if (!ctrl.active || ctrl.touchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === ctrl.touchId) {
+          resetStick();
+          break;
+        }
+      }
+    }
+    window.addEventListener('touchend', handleTouchEnd);
+    window.addEventListener('touchcancel', handleTouchEnd);
 
     joyZone.addEventListener('mousedown', (e) => {
       ctrl.active = true;
@@ -3825,7 +3832,7 @@
       ctrl.keys[e.code] = false;
     });
 
-    // 體驗優化 2：衝撞瞬間 15° 內智能輔助瞄準（優先吸附前方 3.8m 內目標或炸彈持有者）
+    // 衝撞瞬間 15° 內智能輔助瞄準（優先吸附前方 3.8m 內目標或炸彈持有者）
     function applySmartAimAssist(f, baseAngle) {
       const maxAssistRad = (15 * Math.PI) / 180;
       const maxRange = 3.8;
@@ -3881,7 +3888,7 @@
       if (f.isLocalMe) {
         audio.dash();
         localDashSeq++;
-        localDashGraceUntil = performance.now() + 260; // 260ms 內暫停伺服器座標強制拉回，消除橡皮筋回彈
+        localDashGraceUntil = performance.now() + 260;
         sendLocalInputToCloud(true);
       }
     }
@@ -4051,7 +4058,6 @@
           f.spinTimer = sf.spinTimer || 0;
 
           if (f.isLocalMe) {
-            // UAT 修復 2：房員衝撞後的 260ms 保護期內僅柔和插值，避免橡皮筋拉回舊位置
             const inDashGrace = nowMs < localDashGraceUntil;
             const errDist = Math.hypot(sf.x - f.x, sf.z - f.z);
             if (!inDashGrace && errDist > 2.4) {
@@ -4218,7 +4224,7 @@
 
     document.getElementById('btn-spec-tomato').onclick = launch3DTomato;
 
-    // ==================== 漸進式比例局部辦公地毯塌陷與 AI 智能 ====================
+    // ==================== 漸進式比例局部辦公地氈塌陷與 AI 智能 ====================
     function shrinkNextRing() {
       const solidTiles = tiles.filter(t => t.status === 'SOLID');
       const minCoreKeep = state.mapSize === 7 ? 9 : (state.mapSize === 9 ? 11 : 13);
@@ -4452,7 +4458,7 @@
           ? (state.mode === 'bomb'
             ? '成功卸膊避開所有炸彈，準時打卡走人！'
             : `撞飛同事 ${champ.kos} 次，成功準時收工！`)
-          : '全員留低一齊OT！';
+          : '全員留低一齊 OT！';
 
         const rankBox = document.getElementById('final-ranking');
         rankBox.innerHTML = '';
@@ -4635,7 +4641,7 @@
                   const bar = document.getElementById('hud-buff-banner');
                   bar.classList.remove('hidden');
                   setTimeout(() => bar.classList.add('hidden'), 8000);
-                  showToast('☕ 雙倍齋啡！體型變大 1.5 倍！');
+                  showToast('☕ 雙倍咖啡！體型變大 1.5 倍！');
                 }
               } else if (it.type === 'files') {
                 const bx = f.x - Math.sin(f.facing) * 1.4;
@@ -4644,7 +4650,7 @@
                 if (f.isLocalMe) showToast('📁 已喺身後撒落一疊 File 夾陷阱！');
               } else if (it.type === 'roar') {
                 spawnShockwave(f.x, f.z, 0x0284c7);
-                if (f.isLocalMe) showToast('📢 發動老細怒吼波，震開周圍同事！');
+                if (f.isLocalMe) showToast('📢 發動老闆怒吼波，震開周圍同事！');
                 fighters.forEach(o => {
                   if (o.id === f.id || !o.alive) return;
                   const dx = o.x - f.x;
@@ -4733,7 +4739,6 @@
             mz = vec.mz;
             sendLocalInputToCloud(false);
           } else if (f.isHuman && state.isHost) {
-            // UAT 修復 2：房主接收遠端房員的搖桿與瞬時衝撞方向，避免延遲誤判
             const inp = remoteInputs[f.id];
             if (inp) {
               mx = Number(inp.mx) || 0;

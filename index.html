@@ -73,6 +73,8 @@
     }
     .retina-nameplate {
       position: absolute;
+      left: 0;
+      top: 0;
       transform: translate3d(-50%, -100%, 0);
       white-space: nowrap;
       font-weight: 800;
@@ -85,7 +87,7 @@
       border: 1.5px solid #475569;
       box-shadow: 0 3px 8px rgba(15, 23, 42, 0.14);
       letter-spacing: 0.01em;
-      will-change: left, top;
+      will-change: transform;
     }
     .retina-nameplate.is-player {
       background: linear-gradient(180deg, #fef08a 0%, #fde047 100%);
@@ -660,6 +662,7 @@
       push,
       onValue,
       onChildAdded,
+      onChildChanged,
       onDisconnect,
       serverTimestamp
     } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
@@ -696,29 +699,29 @@
     } catch (e) {
       myPlayerId = 'p_' + Math.random().toString(36).slice(2, 10);
     }
-
-    // 獨立細粒度監聽器，避免高頻 snapshot/inputs 觸發房間資料重繪
+    // 獨立細粒度監聽器，避免高頻 snapshot/pos 觸發房間資料重繪
     let metaUnsubscribe = null;
     let playersUnsubscribe = null;
     let botsUnsubscribe = null;
-    let inputsUnsubscribe = null;
+    let posChangedUnsubscribe = null;
+    let posAddedUnsubscribe = null;
+    let impulseUnsubscribe = null;
     let tomatoUnsubscribe = null;
     let snapshotUnsubscribe = null;
     let tileStateUnsubscribe = null;
 
     let activeConnectedRoom = null;
-    let lastClientInputSent = 0;
-    let lastSentMx = 0;
-    let lastSentMz = 0;
-    let lastSentDashSeq = 0;
+    let lastClientPosSent = 0;
+    let lastSentPosX = 0;
+    let lastSentPosZ = 0;
+    let lastSentDashState = 0;
 
     let lastHostSnapSent = 0;
     let lastBroadcastedTileStr = '';
     let lastProcessedMatchNonce = 0;
-    const remoteInputs = {};
+    const handledImpulseIds = new Set();
     let localDashSeq = 0;
     let localDashGraceUntil = 0;
-    const handledDashSeq = {};
     let leaveConfirmTimer = null;
     let leaveConfirmArmed = false;
 
@@ -745,7 +748,9 @@
       if (metaUnsubscribe) { try { metaUnsubscribe(); } catch (e) {} metaUnsubscribe = null; }
       if (playersUnsubscribe) { try { playersUnsubscribe(); } catch (e) {} playersUnsubscribe = null; }
       if (botsUnsubscribe) { try { botsUnsubscribe(); } catch (e) {} botsUnsubscribe = null; }
-      if (inputsUnsubscribe) { try { inputsUnsubscribe(); } catch (e) {} inputsUnsubscribe = null; }
+      if (posChangedUnsubscribe) { try { posChangedUnsubscribe(); } catch (e) {} posChangedUnsubscribe = null; }
+      if (posAddedUnsubscribe) { try { posAddedUnsubscribe(); } catch (e) {} posAddedUnsubscribe = null; }
+      if (impulseUnsubscribe) { try { impulseUnsubscribe(); } catch (e) {} impulseUnsubscribe = null; }
       if (tomatoUnsubscribe) { try { tomatoUnsubscribe(); } catch (e) {} tomatoUnsubscribe = null; }
       if (snapshotUnsubscribe) { try { snapshotUnsubscribe(); } catch (e) {} snapshotUnsubscribe = null; }
       if (tileStateUnsubscribe) { try { tileStateUnsubscribe(); } catch (e) {} tileStateUnsubscribe = null; }
@@ -1022,42 +1027,7 @@
       transparent: true,
       depthWrite: false
     });
-    const BLOB_SHADOW_GEO = new THREE.CircleGeometry(0.76, 16);
-
-    function createProceduralOfficeEnv(rendererInstance) {
-      try {
-        const pmrem = new THREE.PMREMGenerator(rendererInstance);
-        const envScene = new THREE.Scene();
-        envScene.background = new THREE.Color(0xe6eff8);
-
-        const skyDome = new THREE.Mesh(
-          new THREE.SphereGeometry(20, 16, 12),
-          new THREE.MeshBasicMaterial({ color: 0xf1f5f9, side: THREE.BackSide })
-        );
-        envScene.add(skyDome);
-
-        const winPanel1 = new THREE.Mesh(
-          new THREE.PlaneGeometry(14, 10),
-          new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
-        );
-        winPanel1.position.set(10, 8, 10);
-        winPanel1.lookAt(0, 0, 0);
-
-        const floorBounce = new THREE.Mesh(
-          new THREE.PlaneGeometry(24, 24),
-          new THREE.MeshBasicMaterial({ color: 0xd6c7b2, side: THREE.DoubleSide })
-        );
-        floorBounce.rotation.x = -Math.PI / 2;
-        floorBounce.position.y = -6;
-
-        envScene.add(winPanel1, floorBounce);
-        const rt = pmrem.fromScene(envScene, 0.04);
-        pmrem.dispose();
-        return rt.texture;
-      } catch (e) {
-        return null;
-      }
-    }
+    const BLOB_SHADOW_GEO = new THREE.CircleGeometry(0.76, 12);
 
     // ==================== 5 大分類精緻職場服裝資料庫 ====================
     const HAIR_LIST = [
@@ -1156,25 +1126,27 @@
       }
     };
 
-    // ==================== Three.js r158 手機60FPS高流暢渲染器 ====================
+    // ==================== Three.js r158 手機60FPS極速渲染器 ====================
     const canvas = document.getElementById('game-canvas');
     const nameplateLayer = document.getElementById('nameplate-layer');
+    const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || ('ontouchstart' in window);
+
+    function getOptimalPixelRatio() {
+      if (isMobileDevice) return 1.0;
+      return Math.min(window.devicePixelRatio || 1, 1.25);
+    }
 
     let renderer, scene, camera;
     try {
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: !isMobileDevice, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(getOptimalPixelRatio());
       renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.shadowMap.enabled = false;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 0.96;
+      renderer.toneMapping = THREE.NoToneMapping;
 
       scene = new THREE.Scene();
       scene.background = new THREE.Color(0xdbe8f4);
       scene.fog = new THREE.Fog(0xe8eef5, 50, 120);
-
-      const envTex = createProceduralOfficeEnv(renderer);
-      if (envTex) scene.environment = envTex;
 
       camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 260);
       camera.position.set(0, 16, 20);
@@ -1185,12 +1157,16 @@
       throw err;
     }
 
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 0.78);
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xe2e8f0, 1.15);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.08);
+    const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.05);
     sunLight.position.set(14, 28, 18);
     scene.add(sunLight);
+
+    const frontFillLight = new THREE.DirectionalLight(0xffffff, 0.58);
+    frontFillLight.position.set(0, 10, 20);
+    scene.add(frontFillLight);
 
     const bgGroup = new THREE.Group();
     const arenaGroup = new THREE.Group();
@@ -1202,6 +1178,7 @@
 
     const TILE_SIZE = 2.05;
     let tiles = [];
+    let tileGridMap = new Map();
     let fighters = [];
     let activeItems = [];
     let fileTraps = [];
@@ -1211,7 +1188,7 @@
     let stageHeroMesh = null;
     let stageTrackers = [];
 
-    // ==================== Retina 視網膜度 2D 名牌系統 ====================
+    // ==================== Retina 視網膜度 GPU 合成 2D 名牌系統 ====================
     function clearNameplates() {
       nameplateLayer.innerHTML = '';
       stageTrackers = [];
@@ -1268,18 +1245,17 @@
         const sx = (_projVec.x * 0.5 + 0.5) * w;
         const sy = (-_projVec.y * 0.5 + 0.5) * h;
 
-        const clampedX = Math.round(Math.max(44, Math.min(w - 44, sx)) * 2) / 2;
-        const clampedY = Math.round(Math.max(topSafeY + 24, Math.min(h - 24, sy)) * 2) / 2;
+        const clampedX = Math.round(Math.max(44, Math.min(w - 44, sx)));
+        const clampedY = Math.round(Math.max(topSafeY + 24, Math.min(h - 24, sy)));
 
         if (!tr.visible) {
           tr.el.style.display = 'block';
           tr.visible = true;
         }
-        if (Math.abs(clampedX - tr.lastX) >= 0.5 || Math.abs(clampedY - tr.lastY) >= 0.5) {
+        if (clampedX !== tr.lastX || clampedY !== tr.lastY) {
           tr.lastX = clampedX;
           tr.lastY = clampedY;
-          tr.el.style.left = `${clampedX}px`;
-          tr.el.style.top = `${clampedY}px`;
+          tr.el.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0) translate(-50%, -100%)`;
         }
       }
     }
@@ -1406,6 +1382,7 @@
       while (arenaGroup.children.length > 0) arenaGroup.remove(arenaGroup.children[0]);
       while (bgGroup.children.length > 0) bgGroup.remove(bgGroup.children[0]);
       tiles = [];
+      tileGridMap.clear();
 
       const sizeN = state.mapSize || 9;
       const halfGrid = Math.floor(sizeN / 2);
@@ -1549,7 +1526,7 @@
         mesh.position.set(wx, -0.35, wz);
         arenaGroup.add(mesh);
 
-        tiles.push({
+        const tileObj = {
           gx, gz, wx, wz,
           edgeDepth,
           baseTex,
@@ -1557,7 +1534,9 @@
           status: 'SOLID',
           warnTimer: 0,
           vy: 0
-        });
+        };
+        tiles.push(tileObj);
+        tileGridMap.set(`${gx},${gz}`, tileObj);
       });
 
       if (shape === 'donut') {
@@ -1582,170 +1561,318 @@
       }
     }
 
-    // ==================== 256x128 輕量化高解析服裝貼圖生成器（節省75%手機VRAM） ====================
-    const outfitTexCache = {};
+    // ==================== 512x256 高清晰各向異性服裝貼圖生成器（兼顧銳利細節與 60FPS 緩存） ====================
+    const pbrOutfitCache = {};
 
-    function getTailoredOutfitMap(outfitId, colObj) {
+    function getTailoredOutfitMaps(outfitId, colObj) {
       const key = `${outfitId}_${colObj.id}`;
-      if (outfitTexCache[key]) return outfitTexCache[key];
+      if (pbrOutfitCache[key]) return pbrOutfitCache[key];
 
       const c = document.createElement('canvas');
-      c.width = 256;
-      c.height = 128;
+      c.width = 512;
+      c.height = 256;
       const ctx = c.getContext('2d');
-      const cx = 128;
+      const cx = 256;
 
       if (outfitId === 'shirt') {
         ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(0, 0, 256, 128);
+        ctx.fillRect(0, 0, 512, 256);
         ctx.fillStyle = '#e2e8f0';
-        ctx.fillRect(cx - 5.5, 0, 11, 128);
+        ctx.fillRect(cx - 11, 0, 22, 256);
 
-        [38, 58, 78, 98].forEach(by => {
+        [75, 115, 155, 195].forEach(by => {
           ctx.fillStyle = '#cbd5e1';
-          ctx.beginPath(); ctx.arc(cx, by, 2, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(cx, by, 3.8, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.arc(cx - 0.6, by - 0.6, 2.8, 0, Math.PI * 2); ctx.fill();
         });
 
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(cx - 4, 11);
-        ctx.lineTo(cx + 4, 11);
-        ctx.lineTo(cx + 6.5, 91);
-        ctx.lineTo(cx, 101);
-        ctx.lineTo(cx - 6.5, 91);
+        ctx.moveTo(cx - 8, 22);
+        ctx.lineTo(cx + 8, 22);
+        ctx.lineTo(cx + 13, 182);
+        ctx.lineTo(cx, 202);
+        ctx.lineTo(cx - 13, 182);
         ctx.closePath();
         ctx.fillStyle = colObj.hexStr;
         ctx.fill();
         ctx.clip();
 
         ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 2.5;
-        for (let sy = 10; sy < 110; sy += 9) {
+        ctx.lineWidth = 4.5;
+        for (let sy = 20; sy < 220; sy += 17) {
           ctx.beginPath();
-          ctx.moveTo(cx - 12, sy);
-          ctx.lineTo(cx + 12, sy + 7);
+          ctx.moveTo(cx - 24, sy);
+          ctx.lineTo(cx + 24, sy + 14);
           ctx.stroke();
         }
         ctx.restore();
 
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.32)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // 胸袋與原子筆
         ctx.strokeStyle = '#94a3b8';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(cx + 14, 39, 14, 16);
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(cx + 29, 78, 29, 33);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(cx + 36, 67, 3, 12);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(cx + 42, 69, 3, 10);
+
+        // 職員證掛繩與卡片
+        ctx.strokeStyle = colObj.hexStr;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - 28, 0);
+        ctx.lineTo(cx - 44, 92);
+        ctx.stroke();
+
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(cx - 28, 46, 13, 19);
+        ctx.fillRect(cx - 57, 92, 27, 38);
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(cx - 57, 92, 27, 38);
         ctx.fillStyle = colObj.hexStr;
-        ctx.fillRect(cx - 28, 46, 13, 5);
+        ctx.fillRect(cx - 57, 92, 27, 9);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(cx - 52, 107, 17, 4);
+        ctx.fillRect(cx - 52, 115, 12, 3);
 
       } else if (outfitId === 'bosssuit') {
         ctx.fillStyle = '#1e293b';
-        ctx.fillRect(0, 0, 256, 128);
+        ctx.fillRect(0, 0, 512, 256);
+
+        ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+        ctx.lineWidth = 1.2;
+        for (let sx = 0; sx < 512; sx += 9) {
+          ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, 256); ctx.stroke();
+        }
+
         ctx.fillStyle = '#f8fafc';
         ctx.beginPath();
-        ctx.moveTo(cx - 14, 0);
-        ctx.lineTo(cx + 14, 0);
-        ctx.lineTo(cx, 64);
+        ctx.moveTo(cx - 29, 0);
+        ctx.lineTo(cx + 29, 0);
+        ctx.lineTo(cx, 128);
         ctx.closePath();
         ctx.fill();
 
         ctx.fillStyle = colObj.hexStr;
         ctx.beginPath();
-        ctx.moveTo(cx - 7, 13); ctx.lineTo(cx, 17); ctx.lineTo(cx - 7, 20); ctx.closePath(); ctx.fill();
+        ctx.moveTo(cx - 14, 26); ctx.lineTo(cx, 33); ctx.lineTo(cx - 14, 40); ctx.closePath(); ctx.fill();
         ctx.beginPath();
-        ctx.moveTo(cx + 7, 13); ctx.lineTo(cx, 17); ctx.lineTo(cx + 7, 20); ctx.closePath(); ctx.fill();
+        ctx.moveTo(cx + 14, 26); ctx.lineTo(cx, 33); ctx.lineTo(cx + 14, 40); ctx.closePath(); ctx.fill();
 
-        [-8.5, 8.5].forEach(bx => {
-          [71, 89].forEach(by => {
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.moveTo(cx - 29, 0);
+        ctx.lineTo(cx - 48, 58);
+        ctx.lineTo(cx - 32, 65);
+        ctx.lineTo(cx - 44, 82);
+        ctx.lineTo(cx, 132);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(cx + 29, 0);
+        ctx.lineTo(cx + 48, 58);
+        ctx.lineTo(cx + 32, 65);
+        ctx.lineTo(cx + 44, 82);
+        ctx.lineTo(cx, 132);
+        ctx.closePath();
+        ctx.fill();
+
+        [-17, 17].forEach(bx => {
+          [142, 178].forEach(by => {
             ctx.fillStyle = '#fbbf24';
-            ctx.beginPath(); ctx.arc(cx + bx, by, 2.5, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(cx + bx, by, 5, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = '#92400e';
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
           });
         });
 
+        // 袋巾
+        ctx.fillStyle = colObj.secStr;
+        ctx.beginPath();
+        ctx.moveTo(cx + 34, 88);
+        ctx.lineTo(cx + 46, 72);
+        ctx.lineTo(cx + 57, 85);
+        ctx.lineTo(cx + 64, 76);
+        ctx.lineTo(cx + 67, 90);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(cx + 32, 89, 37, 7);
+
       } else if (outfitId === 'plaid') {
         ctx.fillStyle = colObj.secStr;
-        ctx.fillRect(0, 0, 256, 128);
+        ctx.fillRect(0, 0, 512, 256);
         ctx.fillStyle = colObj.hexStr;
-        ctx.globalAlpha = 0.45;
-        for (let i = 0; i < 256; i += 12) ctx.fillRect(i, 0, 5.5, 128);
-        for (let j = 0; j < 128; j += 12) ctx.fillRect(0, j, 256, 5.5);
+        ctx.globalAlpha = 0.48;
+        for (let i = 0; i < 512; i += 24) ctx.fillRect(i, 0, 11, 256);
+        for (let j = 0; j < 256; j += 24) ctx.fillRect(0, j, 512, 11);
+        ctx.globalAlpha = 0.85;
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1.4;
+        for (let i = 5.5; i < 512; i += 24) {
+          ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 256); ctx.stroke();
+        }
+        for (let j = 5.5; j < 256; j += 24) {
+          ctx.beginPath(); ctx.moveTo(0, j); ctx.lineTo(512, j); ctx.stroke();
+        }
         ctx.globalAlpha = 1.0;
 
+        ctx.fillStyle = colObj.secStr;
+        ctx.fillRect(cx - 9, 0, 18, 256);
+        [60, 100, 140, 180].forEach(by => {
+          ctx.fillStyle = '#1e293b';
+          ctx.beginPath(); ctx.arc(cx, by, 3, 0, Math.PI * 2); ctx.fill();
+        });
+
+        // 斜孭電腦袋肩帶
         ctx.strokeStyle = '#334155';
-        ctx.lineWidth = 8.5;
+        ctx.lineWidth = 17;
         ctx.beginPath();
-        ctx.moveTo(cx - 34, 0);
-        ctx.lineTo(cx + 41, 128);
+        ctx.moveTo(cx - 68, 0);
+        ctx.lineTo(cx + 82, 256);
         ctx.stroke();
+
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 3]);
+        ctx.beginPath();
+        ctx.moveTo(cx - 68, 0);
+        ctx.lineTo(cx + 82, 256);
+        ctx.stroke();
+        ctx.setLineDash([]);
 
       } else if (outfitId === 'hrsuit') {
         ctx.fillStyle = colObj.hexStr;
-        ctx.fillRect(0, 0, 256, 128);
+        ctx.fillRect(0, 0, 512, 256);
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.moveTo(cx - 14, 0);
-        ctx.lineTo(cx + 14, 0);
-        ctx.lineTo(cx, 55);
+        ctx.moveTo(cx - 28, 0);
+        ctx.lineTo(cx + 28, 0);
+        ctx.lineTo(cx, 110);
         ctx.closePath();
         ctx.fill();
 
         ctx.fillStyle = '#f43f5e';
         ctx.beginPath();
-        ctx.ellipse(cx - 6, 23, 6, 3.2, -0.35, 0, Math.PI * 2);
+        ctx.ellipse(cx - 12, 46, 12, 6.5, -0.35, 0, Math.PI * 2);
         ctx.fill();
         ctx.beginPath();
-        ctx.ellipse(cx + 6, 23, 6, 3.2, 0.35, 0, Math.PI * 2);
+        ctx.ellipse(cx + 12, 46, 12, 6.5, 0.35, 0, Math.PI * 2);
         ctx.fill();
+        ctx.fillRect(cx - 7, 48, 5.5, 28);
+        ctx.fillRect(cx + 1.5, 48, 5.5, 28);
+        ctx.fillStyle = '#be123c';
+        ctx.beginPath(); ctx.arc(cx, 46, 5, 0, Math.PI * 2); ctx.fill();
+
+        [128, 162, 198].forEach(by => {
+          ctx.fillStyle = '#fef9c3';
+          ctx.beginPath(); ctx.arc(cx, by, 4.5, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#ca8a04';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        });
 
       } else if (outfitId === 'pantry') {
         ctx.fillStyle = colObj.hexStr;
-        ctx.fillRect(0, 0, 256, 128);
+        ctx.fillRect(0, 0, 512, 256);
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(cx - 24, 0, 7, 44);
-        ctx.fillRect(cx + 17, 0, 7, 44);
-        ctx.fillRect(cx - 44, 41, 88, 87);
+        ctx.fillRect(cx - 48, 0, 14, 88);
+        ctx.fillRect(cx + 34, 0, 14, 88);
+        ctx.fillRect(cx - 88, 82, 176, 174);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx - 88, 82, 176, 174);
+
         ctx.fillStyle = colObj.secStr;
-        ctx.fillRect(cx - 21, 62, 42, 28);
+        ctx.fillRect(cx - 42, 125, 84, 56);
+        ctx.strokeStyle = colObj.hexStr;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx - 42, 125, 84, 56);
+
+        for (let px = cx - 75; px <= cx + 75; px += 15) {
+          ctx.beginPath(); ctx.moveTo(px, 192); ctx.lineTo(px, 256); ctx.stroke();
+        }
 
       } else if (outfitId === 'aloha') {
         ctx.fillStyle = colObj.hexStr;
-        ctx.fillRect(0, 0, 256, 128);
+        ctx.fillRect(0, 0, 512, 256);
         const leafColors = ['#fef08a', '#bbf7d0', '#ffffff', '#fed7aa'];
-        for (let k = 0; k < 34; k++) {
-          const lx = (k * 35) % 240 + 8;
-          const ly = (k * 23) % 112 + 8;
+        for (let k = 0; k < 56; k++) {
+          const lx = (k * 69) % 490 + 11;
+          const ly = (k * 45) % 235 + 10;
+          ctx.save();
+          ctx.translate(lx, ly);
+          ctx.rotate((k * 0.85) % Math.PI);
           ctx.fillStyle = leafColors[k % leafColors.length];
           ctx.beginPath();
-          ctx.ellipse(lx, ly, 6, 2.5, (k * 0.85) % Math.PI, 0, Math.PI * 2);
+          ctx.ellipse(0, 0, 12, 5, 0, 0, Math.PI * 2);
           ctx.fill();
+          ctx.restore();
         }
-        ctx.fillStyle = '#f4d2ae';
+        ctx.fillStyle = '#f8dec0';
         ctx.beginPath();
-        ctx.moveTo(cx - 11, 0);
-        ctx.lineTo(cx + 11, 0);
-        ctx.lineTo(cx, 31);
+        ctx.moveTo(cx - 22, 0);
+        ctx.lineTo(cx + 22, 0);
+        ctx.lineTo(cx, 62);
         ctx.closePath();
         ctx.fill();
+
+        [78, 118, 158, 198].forEach(by => {
+          ctx.fillStyle = '#78350f';
+          ctx.beginPath(); ctx.arc(cx, by, 4, 0, Math.PI * 2); ctx.fill();
+        });
       }
 
       const map = new THREE.CanvasTexture(c);
       map.colorSpace = THREE.SRGBColorSpace;
-      outfitTexCache[key] = map;
-      return map;
+      map.anisotropy = 4;
+      const result = { map };
+      pbrOutfitCache[key] = result;
+      return result;
     }
 
-    // ==================== 60FPS 優化版 3D 角色與立體剪裁服裝 ====================
+    // ==================== 60FPS 低多邊形精簡版 3D 角色與高清晰剪裁服裝 (MeshLambertMaterial) ====================
+    const SHARED_BLOB_RING_GEO = new THREE.RingGeometry(0.66, 0.82, 16);
+    const SHARED_PELVIS_GEO = new THREE.CylinderGeometry(0.50, 0.56, 0.30, 14);
+    const SHARED_SKIRT_GEO = new THREE.CylinderGeometry(0.54, 0.63, 0.24, 14);
+    const SHARED_BELT_GEO = new THREE.CylinderGeometry(0.515, 0.515, 0.065, 14);
+    const SHARED_BUCKLE_GEO = new THREE.BoxGeometry(0.14, 0.085, 0.06);
+    const SHARED_LEG_GEO = new THREE.CylinderGeometry(0.15, 0.14, 0.22, 8);
+    const SHARED_SHOE_GEO = new THREE.BoxGeometry(0.28, 0.18, 0.42);
+    const SHARED_TORSO_GEO = new THREE.CylinderGeometry(0.46, 0.52, 0.62, 20, 1, false);
+    const SHARED_SHOULDER_GEO = new THREE.SphereGeometry(0.465, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    const SHARED_COLLAR_GEO = new THREE.TorusGeometry(0.24, 0.045, 6, 14);
+    const SHARED_SLEEVE_GEO = new THREE.CylinderGeometry(0.14, 0.15, 0.34, 8);
+    const SHARED_HAND_GEO = new THREE.SphereGeometry(0.14, 8, 6);
+    const SHARED_HEAD_GEO = new THREE.SphereGeometry(0.49, 16, 12);
+    const SHARED_EAR_GEO = new THREE.SphereGeometry(0.105, 6, 6);
+    const SHARED_EYE_GEO = new THREE.SphereGeometry(0.07, 8, 8);
+    const SHARED_GLINT_GEO = new THREE.SphereGeometry(0.024, 6, 6);
+    const SHARED_BROW_GEO = new THREE.BoxGeometry(0.12, 0.024, 0.03);
+    const SHARED_SMILE_GEO = new THREE.TorusGeometry(0.072, 0.018, 5, 10, Math.PI);
+    const SHARED_BLUSH_GEO = new THREE.SphereGeometry(0.072, 6, 6);
+
     function createCharacterModel(styleInput, nameText = '', isPlayer = false, isLobbyCompact = false) {
       const st = styleInput || { hair: 'sidepart', hat: 'headset', outfit: 'shirt', color: 'navy', accessory: 'laptop' };
       const col = COLOR_LIST.find(c => c.id === st.color) || COLOR_LIST[0];
       const root = new THREE.Group();
 
-      // 柔和腳底陰影圓片
       const blobShadow = new THREE.Mesh(BLOB_SHADOW_GEO, BLOB_SHADOW_MAT);
       blobShadow.rotation.x = -Math.PI / 2;
       blobShadow.position.y = 0.02;
       root.add(blobShadow);
 
       const baseRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.66, 0.82, 22),
+        SHARED_BLOB_RING_GEO,
         new THREE.MeshBasicMaterial({ color: isPlayer ? 0xd97706 : col.accent, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
       );
       baseRing.rotation.x = -Math.PI / 2;
@@ -1756,72 +1883,60 @@
       root.add(bodyPivot);
 
       const lowerColor = (st.outfit === 'aloha') ? 0xc2b280 : (st.outfit === 'hrsuit' ? col.primary : 0x1e293b);
-      const lowerMat = new THREE.MeshStandardMaterial({ color: lowerColor, roughness: 0.65, metalness: 0.05 });
+      const lowerMat = new THREE.MeshLambertMaterial({ color: lowerColor });
 
-      const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.50, 0.56, 0.30, 18), lowerMat);
+      const pelvis = new THREE.Mesh(SHARED_PELVIS_GEO, lowerMat);
       pelvis.position.y = 0.42;
       bodyPivot.add(pelvis);
 
       if (st.outfit === 'hrsuit') {
         const skirt = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.54, 0.63, 0.24, 18),
-          new THREE.MeshStandardMaterial({ color: col.primary, roughness: 0.55 })
+          SHARED_SKIRT_GEO,
+          new THREE.MeshLambertMaterial({ color: col.primary })
         );
         skirt.position.y = 0.38;
         bodyPivot.add(skirt);
       }
 
       const belt = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.515, 0.515, 0.065, 18),
-        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45 })
+        SHARED_BELT_GEO,
+        new THREE.MeshLambertMaterial({ color: 0x0f172a })
       );
       belt.position.y = 0.58;
       const buckle = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, 0.085, 0.06),
-        new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.7, roughness: 0.28 })
+        SHARED_BUCKLE_GEO,
+        new THREE.MeshLambertMaterial({ color: 0xfbbf24 })
       );
       buckle.position.set(0, 0.58, 0.50);
       bodyPivot.add(belt, buckle);
 
-      const shoeMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 });
-      const soleMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+      const shoeMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
       [-0.23, 0.23].forEach(fx => {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.14, 0.22, 12), lowerMat);
+        const leg = new THREE.Mesh(SHARED_LEG_GEO, lowerMat);
         leg.position.set(fx, 0.22, 0.03);
-        const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.42), shoeMat);
-        shoe.position.set(fx, 0.11, 0.10);
-        const sole = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.045, 0.44), soleMat);
-        sole.position.set(fx, 0.035, 0.10);
-        bodyPivot.add(leg, shoe, sole);
+        const shoe = new THREE.Mesh(SHARED_SHOE_GEO, shoeMat);
+        shoe.position.set(fx, 0.09, 0.10);
+        bodyPivot.add(leg, shoe);
       });
 
-      const outfitMap = getTailoredOutfitMap(st.outfit, col);
-      const torsoMat = new THREE.MeshStandardMaterial({
-        map: outfitMap,
-        roughness: 0.58,
-        metalness: 0.04
-      });
+      const maps = getTailoredOutfitMaps(st.outfit, col);
+      const torsoMat = new THREE.MeshLambertMaterial({ map: maps.map });
 
-      const torsoCyl = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.46, 0.52, 0.62, 20, 1, false),
-        torsoMat
-      );
+      const torsoCyl = new THREE.Mesh(SHARED_TORSO_GEO, torsoMat);
       torsoCyl.position.y = 0.89;
       torsoCyl.rotation.y = Math.PI;
       bodyPivot.add(torsoCyl);
 
       const shoulderColor = (st.outfit === 'shirt') ? 0xf8fafc : (st.outfit === 'bosssuit' ? 0x1e293b : col.primary);
-      const shoulderCap = new THREE.Mesh(
-        new THREE.SphereGeometry(0.465, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
-        new THREE.MeshStandardMaterial({ color: shoulderColor, roughness: 0.58 })
-      );
+      const shoulderMat = new THREE.MeshLambertMaterial({ color: shoulderColor });
+      const shoulderCap = new THREE.Mesh(SHARED_SHOULDER_GEO, shoulderMat);
       shoulderCap.scale.set(1.0, 0.46, 1.0);
       shoulderCap.position.y = 1.19;
       bodyPivot.add(shoulderCap);
 
       if (st.outfit !== 'aloha') {
         const collarRing = new THREE.Mesh(
-          new THREE.TorusGeometry(0.24, 0.045, 8, 18),
+          SHARED_COLLAR_GEO,
           new THREE.MeshLambertMaterial({ color: 0xffffff })
         );
         collarRing.rotation.x = Math.PI / 2;
@@ -1829,34 +1944,33 @@
         bodyPivot.add(collarRing);
       }
 
-      const sleeveMat = new THREE.MeshStandardMaterial({ color: shoulderColor, roughness: 0.58 });
-      const skinMat = new THREE.MeshStandardMaterial({ color: 0xf4d2ae, roughness: 0.55 });
-      const cuffMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+      const skinMat = new THREE.MeshLambertMaterial({
+        color: 0xf8dec0,
+        emissive: 0x3a2414,
+        emissiveIntensity: 0.14
+      });
       [-0.56, 0.56].forEach(sx => {
         const armGroup = new THREE.Group();
         armGroup.position.set(sx, 1.08, 0.04);
         armGroup.rotation.z = sx > 0 ? -0.26 : 0.26;
         armGroup.rotation.x = -0.15;
 
-        const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.15, 0.34, 12), sleeveMat);
+        const sleeve = new THREE.Mesh(SHARED_SLEEVE_GEO, shoulderMat);
         sleeve.position.y = -0.14;
-        const shoulderJoint = new THREE.Mesh(new THREE.SphereGeometry(0.145, 10, 8), sleeveMat);
-        const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.152, 0.155, 0.06, 12), cuffMat);
-        cuff.position.y = -0.31;
-        const hand = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), skinMat);
-        hand.position.y = -0.40;
+        const hand = new THREE.Mesh(SHARED_HAND_GEO, skinMat);
+        hand.position.y = -0.38;
 
-        armGroup.add(shoulderJoint, sleeve, cuff, hand);
+        armGroup.add(sleeve, hand);
         bodyPivot.add(armGroup);
       });
 
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.49, 20, 16), skinMat);
+      const head = new THREE.Mesh(SHARED_HEAD_GEO, skinMat);
       head.position.y = 1.72;
       bodyPivot.add(head);
 
       const earMat = new THREE.MeshLambertMaterial({ color: 0xebb98e });
       [-0.48, 0.48].forEach(ex => {
-        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.105, 8, 8), earMat);
+        const ear = new THREE.Mesh(SHARED_EAR_GEO, earMat);
         ear.position.set(ex, 1.70, 0.02);
         ear.scale.set(0.65, 1.0, 0.85);
         bodyPivot.add(ear);
@@ -1865,24 +1979,23 @@
       const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
       const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
       [-0.165, 0.165].forEach(ex => {
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), eyeMat);
+        const eye = new THREE.Mesh(SHARED_EYE_GEO, eyeMat);
         eye.position.set(ex, 1.74, 0.435);
-        const glint = new THREE.Mesh(new THREE.SphereGeometry(0.024, 6, 6), glintMat);
+        const glint = new THREE.Mesh(SHARED_GLINT_GEO, glintMat);
         glint.position.set(ex + 0.022, 1.765, 0.495);
-
-        const brow = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.024, 0.03), eyeMat);
+        const brow = new THREE.Mesh(SHARED_BROW_GEO, eyeMat);
         brow.position.set(ex, 1.85, 0.455);
         brow.rotation.z = ex > 0 ? -0.12 : 0.12;
         bodyPivot.add(eye, glint, brow);
       });
 
-      const smile = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.018, 6, 12, Math.PI), new THREE.MeshBasicMaterial({ color: 0xb91c1c }));
+      const smile = new THREE.Mesh(SHARED_SMILE_GEO, new THREE.MeshBasicMaterial({ color: 0xb91c1c }));
       smile.rotation.x = Math.PI;
       smile.position.set(0, 1.64, 0.465);
 
       const blushMat = new THREE.MeshBasicMaterial({ color: 0xf48fb1 });
       [-0.28, 0.28].forEach(bx => {
-        const blush = new THREE.Mesh(new THREE.SphereGeometry(0.072, 8, 8), blushMat);
+        const blush = new THREE.Mesh(SHARED_BLUSH_GEO, blushMat);
         blush.scale.set(1.1, 0.65, 0.5);
         blush.position.set(bx, 1.64, 0.395);
         bodyPivot.add(blush);
@@ -1899,11 +2012,10 @@
       });
       const splatSpots = [
         { x: -0.14, y: 1.73, z: 0.48, r: 0.13, sx: 1.35, sy: 0.95 },
-        { x: 0.18, y: 1.62, z: 0.46, r: 0.10, sx: 0.9, sy: 1.45 },
         { x: -0.12, y: 1.02, z: 0.51, r: 0.16, sx: 1.25, sy: 1.1 }
       ];
       splatSpots.forEach((sp) => {
-        const blob = new THREE.Mesh(new THREE.SphereGeometry(sp.r, 8, 6), stainMat);
+        const blob = new THREE.Mesh(new THREE.SphereGeometry(sp.r, 6, 5), stainMat);
         blob.position.set(sp.x, sp.y, sp.z);
         blob.scale.set(sp.sx, sp.sy, 0.25);
         tomatoStainGroup.add(blob);
@@ -1911,37 +2023,36 @@
       bodyPivot.add(tomatoStainGroup);
 
       const hasHatCover = (st.hat === 'cap' || st.hat === 'crown');
-      const hairMat = new THREE.MeshStandardMaterial({
-        color: (st.hair === 'curtain' || st.hair === 'bob') ? 0x4a3222 : 0x231912,
-        roughness: 0.72
+      const hairMat = new THREE.MeshLambertMaterial({
+        color: (st.hair === 'curtain' || st.hair === 'bob') ? 0x4a3222 : 0x231912
       });
 
       if (st.hair !== 'bald') {
         if (hasHatCover) {
-          const napeHair = new THREE.Mesh(new THREE.SphereGeometry(0.51, 16, 10, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.32), hairMat);
+          const napeHair = new THREE.Mesh(new THREE.SphereGeometry(0.51, 12, 8, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.32), hairMat);
           napeHair.position.set(0, 1.72, -0.04);
           bodyPivot.add(napeHair);
         } else {
           if (st.hair === 'sidepart') {
-            const capHair = new THREE.Mesh(new THREE.SphereGeometry(0.515, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
+            const capHair = new THREE.Mesh(new THREE.SphereGeometry(0.515, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
             capHair.position.set(0, 1.75, -0.02);
             capHair.rotation.x = -0.18;
-            const quiff = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), hairMat);
+            const quiff = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), hairMat);
             quiff.scale.set(1.35, 0.62, 1.1);
             quiff.position.set(-0.14, 2.17, 0.22);
             quiff.rotation.z = -0.25;
             bodyPivot.add(capHair, quiff);
           } else if (st.hair === 'bun') {
-            const capHair = new THREE.Mesh(new THREE.SphereGeometry(0.515, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.57), hairMat);
+            const capHair = new THREE.Mesh(new THREE.SphereGeometry(0.515, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.57), hairMat);
             capHair.position.set(0, 1.75, -0.03);
-            const bun = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), hairMat);
+            const bun = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), hairMat);
             bun.position.set(0, 2.27, -0.15);
             bodyPivot.add(capHair, bun);
           } else if (st.hair === 'curtain') {
-            const backHair = new THREE.Mesh(new THREE.SphereGeometry(0.52, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), hairMat);
+            const backHair = new THREE.Mesh(new THREE.SphereGeometry(0.52, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.6), hairMat);
             backHair.position.set(0, 1.74, -0.04);
             [-1, 1].forEach(side => {
-              const bang = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), hairMat);
+              const bang = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), hairMat);
               bang.scale.set(0.95, 1.22, 0.72);
               bang.position.set(side * 0.23, 2.01, 0.33);
               bang.rotation.z = -side * 0.35;
@@ -1949,18 +2060,18 @@
             });
             bodyPivot.add(backHair);
           } else if (st.hair === 'spiky') {
-            const baseHair = new THREE.Mesh(new THREE.SphereGeometry(0.51, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat);
+            const baseHair = new THREE.Mesh(new THREE.SphereGeometry(0.51, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat);
             baseHair.position.set(0, 1.75, -0.02);
             bodyPivot.add(baseHair);
             for (let s = 0; s < 5; s++) {
-              const spike = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.28, 6), hairMat);
+              const spike = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.28, 5), hairMat);
               const ang = (s / 5) * Math.PI * 2;
               spike.position.set(Math.cos(ang) * 0.21, 2.23, Math.sin(ang) * 0.21);
               spike.rotation.set(Math.sin(ang) * 0.35, 0, -Math.cos(ang) * 0.35);
               bodyPivot.add(spike);
             }
           } else if (st.hair === 'bob') {
-            const bobShell = new THREE.Mesh(new THREE.SphereGeometry(0.535, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.65), hairMat);
+            const bobShell = new THREE.Mesh(new THREE.SphereGeometry(0.535, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.65), hairMat);
             bobShell.position.set(0, 1.73, -0.04);
             const frontBangs = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.16, 0.20), hairMat);
             frontBangs.position.set(0, 1.97, 0.39);
@@ -1971,10 +2082,10 @@
       }
 
       if (st.hat === 'headset') {
-        const arc = new THREE.Mesh(new THREE.TorusGeometry(0.57, 0.048, 8, 20, Math.PI), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+        const arc = new THREE.Mesh(new THREE.TorusGeometry(0.57, 0.048, 6, 14, Math.PI), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
         arc.position.y = 1.76;
-        const cupGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.09, 12);
-        const cupMat = new THREE.MeshStandardMaterial({ color: col.primary, roughness: 0.35, metalness: 0.2 });
+        const cupGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.09, 10);
+        const cupMat = new THREE.MeshLambertMaterial({ color: col.primary });
         const cupL = new THREE.Mesh(cupGeo, cupMat);
         cupL.rotation.z = Math.PI / 2;
         cupL.position.set(-0.56, 1.72, 0.02);
@@ -1985,23 +2096,23 @@
         mic.position.set(-0.51, 1.60, 0.24);
         bodyPivot.add(arc, cupL, cupR, mic);
       } else if (st.hat === 'crown') {
-        const goldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.7, roughness: 0.25 });
-        const crownBase = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.25, 0.19, 12), goldMat);
+        const goldMat = new THREE.MeshLambertMaterial({ color: 0xfbbf24 });
+        const crownBase = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.25, 0.19, 10), goldMat);
         crownBase.position.y = 2.27;
         bodyPivot.add(crownBase);
         for (let k = 0; k < 5; k++) {
           const ang = (k / 5) * Math.PI * 2;
-          const spike = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.16, 6), goldMat);
+          const spike = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.16, 5), goldMat);
           spike.position.set(Math.cos(ang) * 0.23, 2.42, Math.sin(ang) * 0.23);
           bodyPivot.add(spike);
         }
       } else if (st.hat === 'glasses') {
-        const frameMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.75, roughness: 0.25 });
+        const frameMat = new THREE.MeshLambertMaterial({ color: 0xd97706 });
         const lensMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.45 });
         [-0.165, 0.165].forEach(gx => {
-          const rim = new THREE.Mesh(new THREE.TorusGeometry(0.122, 0.02, 8, 16), frameMat);
+          const rim = new THREE.Mesh(new THREE.TorusGeometry(0.122, 0.02, 6, 12), frameMat);
           rim.position.set(gx, 1.74, 0.49);
-          const lens = new THREE.Mesh(new THREE.CircleGeometry(0.112, 14), lensMat);
+          const lens = new THREE.Mesh(new THREE.CircleGeometry(0.112, 10), lensMat);
           lens.position.set(gx, 1.74, 0.486);
           bodyPivot.add(rim, lens);
         });
@@ -2010,22 +2121,22 @@
         bodyPivot.add(bridge);
       } else if (st.hat === 'cap') {
         const dome = new THREE.Mesh(
-          new THREE.SphereGeometry(0.54, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
-          new THREE.MeshStandardMaterial({ color: col.primary, roughness: 0.62 })
+          new THREE.SphereGeometry(0.54, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+          new THREE.MeshLambertMaterial({ color: col.primary })
         );
         dome.position.y = 1.78;
         const brim = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.41, 0.45, 0.055, 16, 1, false, -Math.PI * 0.45, Math.PI * 0.9),
+          new THREE.CylinderGeometry(0.41, 0.45, 0.055, 12, 1, false, -Math.PI * 0.45, Math.PI * 0.9),
           new THREE.MeshLambertMaterial({ color: 0xffffff })
         );
         brim.position.set(0, 1.96, 0.28);
         brim.rotation.x = 0.18;
         bodyPivot.add(dome, brim);
       } else if (st.hat === 'catears') {
-        const band = new THREE.Mesh(new THREE.TorusGeometry(0.53, 0.032, 8, 18, Math.PI), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.53, 0.032, 6, 14, Math.PI), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
         band.position.y = 1.76;
-        const earGeo = new THREE.ConeGeometry(0.14, 0.26, 8);
-        const earMat = new THREE.MeshStandardMaterial({ color: col.primary, roughness: 0.55 });
+        const earGeo = new THREE.ConeGeometry(0.14, 0.26, 6);
+        const earMat = new THREE.MeshLambertMaterial({ color: col.primary });
         const earL = new THREE.Mesh(earGeo, earMat);
         earL.position.set(-0.32, 2.22, 0.04);
         earL.rotation.z = 0.28;
@@ -2037,15 +2148,15 @@
 
       if (st.accessory === 'briefcase') {
         const bag = new THREE.Mesh(
-          createSafeRoundedBox(0.18, 0.40, 0.50, 0.035),
-          new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.42 })
+          new THREE.BoxGeometry(0.18, 0.40, 0.50),
+          new THREE.MeshLambertMaterial({ color: 0x78350f })
         );
         bag.position.set(0.72, 0.54, 0.14);
         bodyPivot.add(bag);
       } else if (st.accessory === 'laptop') {
         const base = new THREE.Mesh(
           new THREE.BoxGeometry(0.46, 0.045, 0.34),
-          new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.5, roughness: 0.3 })
+          new THREE.MeshLambertMaterial({ color: 0xcbd5e1 })
         );
         base.position.set(0.68, 0.74, 0.26);
         const screen = new THREE.Mesh(
@@ -2057,11 +2168,11 @@
         bodyPivot.add(base, screen);
       } else if (st.accessory === 'coffee') {
         const cup = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.135, 0.105, 0.30, 12),
+          new THREE.CylinderGeometry(0.135, 0.105, 0.30, 10),
           new THREE.MeshLambertMaterial({ color: 0xffffff })
         );
         cup.position.set(0.70, 0.86, 0.22);
-        const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.13, 0.13, 12), new THREE.MeshLambertMaterial({ color: 0x92400e }));
+        const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.13, 0.13, 10), new THREE.MeshLambertMaterial({ color: 0x92400e }));
         sleeve.position.set(0.70, 0.86, 0.22);
         bodyPivot.add(cup, sleeve);
       } else if (st.accessory === 'files') {
@@ -2077,11 +2188,11 @@
       } else if (st.accessory === 'jetpack') {
         [-0.19, 0.19].forEach(jx => {
           const tank = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.135, 0.135, 0.60, 10),
-            new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.55, roughness: 0.3 })
+            new THREE.CylinderGeometry(0.135, 0.135, 0.60, 8),
+            new THREE.MeshLambertMaterial({ color: 0xe2e8f0 })
           );
           tank.position.set(jx, 0.90, -0.58);
-          const nozzle = new THREE.Mesh(new THREE.ConeGeometry(0.135, 0.18, 10), new THREE.MeshLambertMaterial({ color: 0xea580c }));
+          const nozzle = new THREE.Mesh(new THREE.ConeGeometry(0.135, 0.18, 8), new THREE.MeshLambertMaterial({ color: 0xea580c }));
           nozzle.position.set(jx, 0.54, -0.58);
           bodyPivot.add(tank, nozzle);
         });
@@ -2207,8 +2318,8 @@
     // ==================== 建構 3D 急件炸彈（5:59pm 老闆急件） ====================
     const bombPropGroup = new THREE.Group();
     const bombSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(0.46, 16, 12),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.35, emissive: 0x991b1b })
+      new THREE.SphereGeometry(0.46, 12, 10),
+      new THREE.MeshLambertMaterial({ color: 0x1e293b, emissive: 0x991b1b })
     );
     const bombCap = new THREE.Mesh(
       new THREE.CylinderGeometry(0.15, 0.18, 0.14, 10),
@@ -2400,7 +2511,7 @@
       state.npcs = [];
       hideAllScreens();
       clearBattleEntities();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      renderer.setPixelRatio(getOptimalPixelRatio());
       document.getElementById('screen-cover').classList.remove('hidden');
       buildRealisticOffice();
       setupCoverBackground();
@@ -2625,7 +2736,6 @@
       f.meshObj.root.visible = false;
       elimCounter++;
       f.elimOrder = elimCounter;
-      delete remoteInputs[leftPlayerId];
 
       const displayName = leftPlayerName || f.name || '同事';
       showToast(`👋 ${displayName} 已中途離開辦公室！`);
@@ -2654,19 +2764,9 @@
         const overflowCount = (allHumans.length + allBotsList.length) - 8;
         const newestHumans = allHumans.slice(-overflowCount);
         if (newestHumans.some(h => h.id === myPlayerId)) {
-          showToast(`房號 #${activeConnectedRoom} 會議室已滿 8 人上限！`);
+          showToast(`房號 #${state.roomCode} 會議室已滿 8 人上限！`);
           enterCoverScreen();
           return;
-        }
-      }
-
-      if (allHumans.length > 0 && state.hostId && !latestPlayersMap[state.hostId]) {
-        const nextHostId = allHumans[0].id;
-        state.hostId = nextHostId;
-        state.isHost = (nextHostId === myPlayerId);
-        if (state.isHost && rtdb && activeConnectedRoom) {
-          update(ref(rtdb, `rooms/${activeConnectedRoom}/meta`), { hostId: myPlayerId }).catch(() => {});
-          showToast('👑 原房主已離開，你已自動成為新房主！');
         }
       }
 
@@ -2690,11 +2790,28 @@
       }
     }
 
+    function handleIncomingRemotePos(pid, arr) {
+      if (!pid || pid === myPlayerId || !Array.isArray(arr)) return;
+      const f = fighters.find(item => item.id === pid);
+      if (!f || !f.alive) return;
+      const [px, py, pz, pvx, pvz, pfacing, pDashTimer] = arr;
+      f.netX = Number(px) || f.x;
+      f.netY = Number(py) || 0;
+      f.netZ = Number(pz) || f.z;
+      f.vx = Number(pvx) || 0;
+      f.vz = Number(pvz) || 0;
+      f.netFacing = Number(pfacing) || f.facing;
+      if (typeof pDashTimer === 'number' && pDashTimer > 0 && f.dashTimer <= 0) {
+        f.dashTimer = pDashTimer;
+        f.squashY = 0.72;
+      }
+    }
+
     function subscribeToRoomRealtime(code) {
       detachRoomListeners();
       if (!rtdb) return;
 
-      // 1. 只監聽房間設定 meta（完全不受高頻 snapshot / inputs 寫入干擾）
+      // 1. 只監聽房間設定 meta
       metaUnsubscribe = onValue(ref(rtdb, `rooms/${code}/meta`), (snap) => {
         if (!snap.exists()) {
           if (activeConnectedRoom === code) {
@@ -2751,15 +2868,36 @@
         reconcileRosterState();
       });
 
-      // 4. 監聽玩家即時操作輸入
-      inputsUnsubscribe = onValue(ref(rtdb, `rooms/${code}/inputs`), (snap) => {
-        const val = snap.val() || {};
-        Object.keys(val).forEach(pid => {
-          remoteInputs[pid] = val[pid];
-        });
+      // 4. 監聽個別玩家增量位置變更 (onChildChanged / onChildAdded 避免整包解析)
+      const posRef = ref(rtdb, `rooms/${code}/pos`);
+      posChangedUnsubscribe = onChildChanged(posRef, (snap) => {
+        handleIncomingRemotePos(snap.key, snap.val());
+      });
+      posAddedUnsubscribe = onChildAdded(posRef, (snap) => {
+        handleIncomingRemotePos(snap.key, snap.val());
       });
 
-      // 5. 監聽壓縮版對戰座標快照（僅房員接收）
+      // 5. 監聽針對自己的物理衝擊波事件（撞飛、震飛波、炸彈氣浪）
+      const impulseStartTs = Date.now() - 1000;
+      impulseUnsubscribe = onChildAdded(ref(rtdb, `rooms/${code}/impulses/${myPlayerId}`), (snap) => {
+        const imp = snap.val();
+        if (!imp || (imp.ts && imp.ts < impulseStartTs)) return;
+        const impKey = snap.key;
+        if (handledImpulseIds.has(impKey)) return;
+        handledImpulseIds.add(impKey);
+        const me = fighters.find(f => f.isLocalMe);
+        if (me && me.alive) {
+          me.vx += Number(imp.dvx) || 0;
+          me.vz += Number(imp.dvz) || 0;
+          if (imp.spin) me.spinTimer = Math.max(me.spinTimer, Number(imp.spin));
+          me.squashY = 0.68;
+          localDashGraceUntil = performance.now() + 320;
+          audio.bonk(1.1);
+          state.shake = Math.max(state.shake, 0.35);
+        }
+      });
+
+      // 6. 監聽壓縮版對戰狀態快照（僅房員接收）
       snapshotUnsubscribe = onValue(ref(rtdb, `rooms/${code}/snapshot`), (snap) => {
         if (state.isHost) return;
         const s = snap.val();
@@ -2767,7 +2905,7 @@
         applyHostSnapshot(s);
       });
 
-      // 6. 監聽地磚塌陷狀態（僅在塌陷發生時觸發，不佔用高頻快照頻寬）
+      // 7. 監聽地磚塌陷狀態
       tileStateUnsubscribe = onValue(ref(rtdb, `rooms/${code}/tileState`), (snap) => {
         if (state.isHost) return;
         const tStr = snap.val();
@@ -2787,7 +2925,7 @@
         }
       });
 
-      // 7. 監聽觀戰番茄事件
+      // 8. 監聽觀戰番茄事件
       const tomatoListenStart = Date.now() - 1000;
       tomatoUnsubscribe = onChildAdded(ref(rtdb, `rooms/${code}/tomatoEvents`), (snap) => {
         const ev = snap.val();
@@ -2817,7 +2955,7 @@
       state.lobbyStatus = 'ready';
       hideAllScreens();
       clearBattleEntities();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      renderer.setPixelRatio(getOptimalPixelRatio());
       document.getElementById('screen-lobby').classList.remove('hidden');
 
       if (activeConnectedRoom && rtdb) {
@@ -3353,7 +3491,8 @@
 
       if (rtdb && activeConnectedRoom) {
         try {
-          await set(ref(rtdb, `rooms/${activeConnectedRoom}/inputs`), null);
+          await set(ref(rtdb, `rooms/${activeConnectedRoom}/pos`), null);
+          await set(ref(rtdb, `rooms/${activeConnectedRoom}/impulses`), null);
           await set(ref(rtdb, `rooms/${activeConnectedRoom}/snapshot`), null);
           await set(ref(rtdb, `rooms/${activeConnectedRoom}/tileState`), null);
           await set(ref(rtdb, `rooms/${activeConnectedRoom}/tomatoEvents`), null);
@@ -3391,13 +3530,10 @@
 
       while (lobbyStageGroup.children.length > 0) lobbyStageGroup.remove(lobbyStageGroup.children[0]);
       clearBattleEntities();
+      handledImpulseIds.clear();
       elimCounter = 0;
 
-      // 6+ 人同場自動微調 PixelRatio 鎖定手機 60 FPS
-      const targetDpr = spawnedRoster.length >= 6
-        ? Math.min(window.devicePixelRatio || 1, 1.25)
-        : Math.min(window.devicePixelRatio || 1, 1.5);
-      renderer.setPixelRatio(targetDpr);
+      renderer.setPixelRatio(getOptimalPixelRatio());
 
       spawnedRoster.forEach((p) => {
         const sx = p.sx ?? 0;
@@ -3715,7 +3851,7 @@
         audio.dash();
         localDashSeq++;
         localDashGraceUntil = performance.now() + 260;
-        sendLocalInputToCloud(true);
+        broadcastMyPosition(true);
       }
     }
 
@@ -3744,37 +3880,51 @@
       return { mx, mz };
     }
 
-    // ==================== 8人極速差分網路同步 (Delta Input + Compact Snapshot + Dead Reckoning) ====================
-    function sendLocalInputToCloud(forceImmediate = false) {
-      if (!rtdb || !activeConnectedRoom || state.isHost) return;
-      const now = performance.now();
-      const { mx, mz } = getLocalMovementVector();
-      const rMx = Math.round(mx * 100) / 100;
-      const rMz = Math.round(mz * 100) / 100;
-
-      const deltaChanged = Math.abs(rMx - lastSentMx) >= 0.04 || Math.abs(rMz - lastSentMz) >= 0.04 || localDashSeq !== lastSentDashSeq;
-      const minInterval = deltaChanged ? 75 : 450;
-
-      if (!forceImmediate && (now - lastClientInputSent < minInterval)) return;
-
-      lastClientInputSent = now;
-      lastSentMx = rMx;
-      lastSentMz = rMz;
-      lastSentDashSeq = localDashSeq;
-
+    // ==================== 8人極速差分網路同步 (Client-Authoritative Local Pos + Impulses) ====================
+    function broadcastMyPosition(forceImmediate = false) {
+      if (!rtdb || !activeConnectedRoom) return;
       const me = fighters.find(f => f.isLocalMe);
-      set(ref(rtdb, `rooms/${activeConnectedRoom}/inputs/${myPlayerId}`), {
-        mx: rMx,
-        mz: rMz,
-        f: me ? Math.round(me.facing * 100) / 100 : 0,
-        d: localDashSeq
+      if (!me || !me.alive) return;
+
+      const now = performance.now();
+      const rx = Math.round(me.x * 100) / 100;
+      const rz = Math.round(me.z * 100) / 100;
+      const dashActive = me.dashTimer > 0 ? 1 : 0;
+
+      const movedEnough = Math.hypot(rx - lastSentPosX, rz - lastSentPosZ) >= 0.04 || dashActive !== lastSentDashState;
+      const minInterval = movedEnough ? 95 : 420; // ~10.5 Hz 增量位置同步
+      if (!forceImmediate && (now - lastClientPosSent < minInterval)) return;
+
+      lastClientPosSent = now;
+      lastSentPosX = rx;
+      lastSentPosZ = rz;
+      lastSentDashState = dashActive;
+
+      set(ref(rtdb, `rooms/${activeConnectedRoom}/pos/${myPlayerId}`), [
+        rx,
+        Math.round(me.y * 100) / 100,
+        rz,
+        Math.round(me.vx * 10) / 10,
+        Math.round(me.vz * 10) / 10,
+        Math.round(me.facing * 100) / 100,
+        Math.round(me.dashTimer * 100) / 100
+      ]).catch(() => {});
+    }
+
+    function sendKnockbackImpulse(targetPlayerId, dvx, dvz, spin = 0) {
+      if (!rtdb || !activeConnectedRoom || !state.isHost || targetPlayerId === myPlayerId) return;
+      push(ref(rtdb, `rooms/${activeConnectedRoom}/impulses/${targetPlayerId}`), {
+        dvx: Math.round(dvx * 10) / 10,
+        dvz: Math.round(dvz * 10) / 10,
+        spin,
+        ts: Date.now()
       }).catch(() => {});
     }
 
     function broadcastHostSnapshot() {
       if (!rtdb || !activeConnectedRoom || !state.isHost) return;
       const now = performance.now();
-      if (now - lastHostSnapSent < 70) return; // 14.3 Hz 黃金同步頻率，8人零塞車
+      if (now - lastHostSnapSent < 85) return;
       lastHostSnapSent = now;
 
       // 緊湊陣列封包格式：[x, y, z, vx, vz, facing, scaleTarget, spinTimer, alive(0/1), elimOrder, kos]
@@ -3907,12 +4057,16 @@
           f.scaleTarget = sScale || 1.0;
           f.spinTimer = sSpin || 0;
 
-          f.netX = sx;
-          f.netY = sy;
-          f.netZ = sz;
-          f.netFacing = sfacing;
-
-          if (!f.isLocalMe) {
+          if (f.isLocalMe) {
+            f.netX = sx;
+            f.netY = sy;
+            f.netZ = sz;
+          } else if (!f.isHuman) {
+            // 機械人由房主控制，直接更新目標位置與速度
+            f.netX = sx;
+            f.netY = sy;
+            f.netZ = sz;
+            f.netFacing = sfacing;
             f.vx = svx;
             f.vz = svz;
           }
@@ -3943,6 +4097,17 @@
       }
 
       checkVictory();
+    }
+
+    // ==================== O(1) 空間網格地磚查詢 ====================
+    function isOnSolidGround(x, z) {
+      const gx = Math.round(x / TILE_SIZE);
+      const gz = Math.round(z / TILE_SIZE);
+      const t = tileGridMap.get(`${gx},${gz}`);
+      if (!t) return false;
+      if (t.status !== 'SOLID' && t.status !== 'WARNING') return false;
+      const half = TILE_SIZE * 0.54;
+      return Math.abs(x - t.wx) <= half && Math.abs(z - t.wz) <= half;
     }
 
     function updateSpectatorLabel() {
@@ -4235,17 +4400,6 @@
     }
 
     // ==================== 物理模擬與 60FPS 主迴圈 ====================
-    function isOnSolidGround(x, z) {
-      const half = TILE_SIZE * 0.54;
-      for (let i = 0; i < tiles.length; i++) {
-        const t = tiles[i];
-        if (t.status === 'SOLID' || t.status === 'WARNING') {
-          if (Math.abs(x - t.wx) <= half && Math.abs(z - t.wz) <= half) return true;
-        }
-      }
-      return false;
-    }
-
     function checkVictory() {
       const alive = fighters.filter(f => f.alive);
       document.getElementById('hud-alive').textContent = `${alive.length}/${fighters.length}`;
@@ -4568,29 +4722,14 @@
             const vec = getLocalMovementVector();
             mx = vec.mx;
             mz = vec.mz;
-            sendLocalInputToCloud(false);
-          } else if (f.isHuman && state.isHost) {
-            const inp = remoteInputs[f.id];
-            if (inp) {
-              mx = Number(inp.mx) || 0;
-              mz = Number(inp.mz) || 0;
-              const seq = inp.d || inp.dashSeq || 0;
-              if (seq && seq !== handledDashSeq[f.id]) {
-                handledDashSeq[f.id] = seq;
-                const rawF = typeof inp.f === 'number' ? inp.f : inp.facing;
-                const instantFacing = typeof rawF === 'number'
-                  ? rawF
-                  : (Math.hypot(mx, mz) > 0.12 ? Math.atan2(mx, mz) : f.facing);
-                triggerDash(f, instantFacing);
-              }
-            }
+            broadcastMyPosition(false);
           } else if (!f.isHuman && state.isHost) {
             runFighterAI(f, dt);
             mx = f.aiDirX;
             mz = f.aiDirZ;
           }
 
-          if (state.isHost || f.isLocalMe) {
+          if (f.isLocalMe || (!f.isHuman && state.isHost)) {
             const isCarrier = state.mode === 'bomb' && state.bomb.holderId === f.id;
             const speedMult = isCarrier ? 1.28 : 1.0;
             const accel = (f.dashTimer > 0 ? 12 : 28) * speedMult;
@@ -4607,41 +4746,36 @@
           }
         }
 
-        if (state.isHost || f.isLocalMe) {
+        if (f.isLocalMe || (!f.isHuman && state.isHost)) {
           const friction = f.dashTimer > 0 ? 0.96 : 0.87;
           f.vx *= Math.pow(friction, dt * 60);
           f.vz *= Math.pow(friction, dt * 60);
 
           f.x += f.vx * dt;
           f.z += f.vz * dt;
+        } else {
+          // 遠端真人玩家（房主與其他房員皆透過 onChildChanged 收到即時增量座標並進行 60FPS 速度外推）
+          f.netX += f.vx * dt;
+          f.netZ += f.vz * dt;
+          f.x += (f.netX - f.x) * Math.min(1, dt * 16);
+          f.z += (f.netZ - f.z) * Math.min(1, dt * 16);
+          f.y += (f.netY - f.y) * Math.min(1, dt * 18);
+
+          let fDiff = f.netFacing - f.facing;
+          while (fDiff > Math.PI) fDiff -= Math.PI * 2;
+          while (fDiff < -Math.PI) fDiff += Math.PI * 2;
+          f.facing += fDiff * Math.min(1, dt * 16);
         }
 
-        // 房員端 Dead Reckoning 60FPS 平滑外推與無橡皮筋校正
-        if (!state.isHost) {
-          if (f.isLocalMe) {
-            const inDashGrace = nowMs < localDashGraceUntil;
-            const errDist = Math.hypot(f.netX - f.x, f.netZ - f.z);
-            if (!inDashGrace && errDist > 2.6) {
-              f.x = f.netX;
-              f.z = f.netZ;
-            } else if (errDist > 0.08) {
-              const pull = inDashGrace ? 0.08 : 0.22;
-              f.x += (f.netX - f.x) * Math.min(1, dt * 60 * pull);
-              f.z += (f.netZ - f.z) * Math.min(1, dt * 60 * pull);
-            }
-            f.y = f.netY;
+        // 房員端本地重力預測（防止掉出邊界時停在半空）
+        if (!state.isHost && f.isLocalMe) {
+          const grounded = isOnSolidGround(f.x, f.z);
+          if (!grounded || f.y < -0.05) {
+            f.vy -= 28 * dt;
+            f.y += f.vy * dt;
           } else {
-            // 遠端玩家用速度外推 + 柔和向最新伺服器位置靠攏，60FPS 絲滑移動
-            f.netX += f.vx * dt;
-            f.netZ += f.vz * dt;
-            f.x += (f.netX - f.x) * Math.min(1, dt * 14);
-            f.z += (f.netZ - f.z) * Math.min(1, dt * 14);
-            f.y += (f.netY - f.y) * Math.min(1, dt * 16);
-
-            let fDiff = f.netFacing - f.facing;
-            while (fDiff > Math.PI) fDiff -= Math.PI * 2;
-            while (fDiff < -Math.PI) fDiff += Math.PI * 2;
-            f.facing += fDiff * Math.min(1, dt * 14);
+            f.y = 0;
+            f.vy = 0;
           }
         }
 
@@ -4742,6 +4876,13 @@
                 a.vz -= iz / a.mass;
                 b.vx += ix / b.mass;
                 b.vz += iz / b.mass;
+
+                if (a.isHuman && !a.isLocalMe) {
+                  sendKnockbackImpulse(a.id, -ix / a.mass, -iz / a.mass);
+                }
+                if (b.isHuman && !b.isLocalMe) {
+                  sendKnockbackImpulse(b.id, ix / b.mass, iz / b.mass);
+                }
 
                 if (aDash) b.lastHitBy = a.id;
                 if (bDash) a.lastHitBy = b.id;
@@ -4857,6 +4998,7 @@
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(getOptimalPixelRatio());
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 

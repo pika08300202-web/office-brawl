@@ -1274,15 +1274,15 @@
     }
 
     // 明亮正面補光燈光組，確保角色臉部與服飾細節清晰不偏暗
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xe2e8f0, 1.15);
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xfff5eb, 1.25);
     scene.add(hemiLight);
 
     const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.05);
     sunLight.position.set(14, 28, 18);
     scene.add(sunLight);
 
-    const frontFillLight = new THREE.DirectionalLight(0xffffff, 0.58);
-    frontFillLight.position.set(0, 10, 18);
+    const frontFillLight = new THREE.DirectionalLight(0xffffff, 0.78);
+    frontFillLight.position.set(0, 8, 20);
     scene.add(frontFillLight);
 
     const bgGroup = new THREE.Group();
@@ -1947,7 +1947,7 @@
           ctx.restore();
         }
 
-        ctx.fillStyle = '#f4d2ae';
+        ctx.fillStyle = '#fff1e3';
         ctx.beginPath();
         ctx.moveTo(cx - 44, 0);
         ctx.lineTo(cx + 44, 0);
@@ -2043,8 +2043,8 @@
     };
 
     const CHAR_MAT = {
-      skin: new THREE.MeshLambertMaterial({ color: 0xf8dec0, emissive: 0x3a2414, emissiveIntensity: 0.14 }),
-      ear: new THREE.MeshLambertMaterial({ color: 0xebb98e }),
+      skin: new THREE.MeshLambertMaterial({ color: 0xfff1e3, emissive: 0xffe4cc, emissiveIntensity: 0.38 }),
+      ear: new THREE.MeshLambertMaterial({ color: 0xfbdcc4, emissive: 0xffdec2, emissiveIntensity: 0.28 }),
       darkSlate: new THREE.MeshLambertMaterial({ color: 0x1e293b }),
       deepNavy: new THREE.MeshLambertMaterial({ color: 0x0f172a }),
       khaki: new THREE.MeshLambertMaterial({ color: 0xc2b280 }),

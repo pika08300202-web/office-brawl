@@ -14,4 +14,4 @@ new_sqlite_classes = ["RelayRoom"]
 [vars]
 # 可選：限制可連線的遊戲網址，逗號分隔，例如 "https://your-name.github.io"
 # 留空表示不限制
-ALLOWED_ORIGINS = ""
+ALLOWED_ORIGINS = "https://6pm-office-brawl.vercel.app,https://office-brawl.pika08300202.workers.dev,https://pika08300202-web.github.io"

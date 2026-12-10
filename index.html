@@ -2657,18 +2657,88 @@
 
     const POWERUP_POOL = [
       { id: 'coffee', color: 0x78350f },
-      { id: 'files', color: 0xeab308 },
-      { id: 'roar', color: 0x0284c7 }
+      { id: 'files', color: 0xeab308 }
     ];
 
     function createPowerupMesh(typeId, x, y, z) {
-      const info = POWERUP_POOL.find(p => p.id === typeId) || POWERUP_POOL[0];
       const group = new THREE.Group();
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 0.52), new THREE.MeshLambertMaterial({ color: info.color }));
-      const strap = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.18, 0.58), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
-      const handle = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.04, 6, 12, Math.PI), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-      handle.position.y = 0.36;
-      group.add(box, strap, handle);
+
+      if (typeId === 'coffee') {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.46, 0.58, 32),
+          new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = -0.36;
+
+        const cup = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.34, 0.25, 0.72, 24),
+          new THREE.MeshLambertMaterial({ color: 0xffffff })
+        );
+        const sleeve = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.355, 0.295, 0.30, 24),
+          new THREE.MeshLambertMaterial({ color: 0x92400e })
+        );
+        sleeve.position.y = -0.02;
+
+        const lid = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.37, 0.36, 0.08, 24),
+          new THREE.MeshLambertMaterial({ color: 0x1e293b })
+        );
+        lid.position.y = 0.38;
+
+        const lidRim = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.34, 0.35, 0.05, 24),
+          new THREE.MeshLambertMaterial({ color: 0x334155 })
+        );
+        lidRim.position.y = 0.43;
+
+        const sipper = new THREE.Mesh(
+          new THREE.BoxGeometry(0.11, 0.05, 0.13),
+          new THREE.MeshLambertMaterial({ color: 0x0f172a })
+        );
+        sipper.position.set(0, 0.46, 0.22);
+
+        group.add(ring, cup, sleeve, lid, lidRim, sipper);
+      } else {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.54, 0.68, 32),
+          new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = -0.32;
+        group.add(ring);
+
+        [0xfef08a, 0x38bdf8, 0xfb7185].forEach((col, idx) => {
+          const layer = new THREE.Group();
+          const cover = new THREE.Mesh(
+            new THREE.BoxGeometry(0.96, 0.11, 0.74),
+            new THREE.MeshLambertMaterial({ color: col })
+          );
+          const paper = new THREE.Mesh(
+            new THREE.BoxGeometry(0.88, 0.07, 0.66),
+            new THREE.MeshLambertMaterial({ color: 0xffffff })
+          );
+          paper.position.set(0.03, 0.02, 0);
+          const tab = new THREE.Mesh(
+            new THREE.BoxGeometry(0.24, 0.09, 0.14),
+            new THREE.MeshLambertMaterial({ color: col })
+          );
+          tab.position.set(-0.34 + idx * 0.26, 0.01, -0.40);
+          layer.add(cover, paper, tab);
+          layer.position.y = -0.14 + idx * 0.14;
+          layer.rotation.y = (idx - 1) * 0.24;
+          group.add(layer);
+        });
+
+        const band = new THREE.Mesh(
+          new THREE.BoxGeometry(0.22, 0.44, 0.78),
+          new THREE.MeshLambertMaterial({ color: 0x1e293b })
+        );
+        band.position.y = 0.0;
+        group.add(band);
+      }
+
       group.position.set(x, y, z);
       itemsGroup.add(group);
       return group;
@@ -2696,11 +2766,15 @@
 
     function createFileTrapMesh(x, z) {
       const group = new THREE.Group();
-      [0xfef08a, 0xffffff, 0x38bdf8].forEach((c, idx) => {
-        const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.05, 0.42), new THREE.MeshLambertMaterial({ color: c }));
-        sheet.position.set((idx - 1) * 0.22, 0.04 + idx * 0.03, idx % 2 === 0 ? 0.15 : -0.15);
-        sheet.rotation.y = idx * 0.6;
-        group.add(sheet);
+      [0xfef08a, 0x38bdf8, 0xfb7185].forEach((c, idx) => {
+        const folder = new THREE.Group();
+        const cover = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.075, 0.64), new THREE.MeshLambertMaterial({ color: c }));
+        const paper = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.045, 0.56), new THREE.MeshLambertMaterial({ color: 0xffffff }));
+        paper.position.y = 0.025;
+        folder.add(cover, paper);
+        folder.position.set((idx - 1) * 0.32, 0.04 + idx * 0.04, idx % 2 === 0 ? 0.22 : -0.22);
+        folder.rotation.y = idx * 0.6;
+        group.add(folder);
       });
       group.position.set(x, 0.02, z);
       itemsGroup.add(group);
@@ -4372,7 +4446,19 @@
           f.alive = sAlive;
           f.elimOrder = sElim || 0;
           f.kos = sKos || 0;
-          f.scaleTarget = sScale || 1.0;
+          const nextScale = sScale || 1.0;
+          if (f.isLocalMe && !state.isHost && nextScale >= 1.4 && f.scaleTarget < 1.2) {
+            f.giantTimer = 8.0;
+            audio.powerup();
+            const bar = document.getElementById('hud-buff-banner');
+            if (bar) {
+              bar.classList.remove('hidden');
+              clearTimeout(bar._tid);
+              bar._tid = setTimeout(() => bar.classList.add('hidden'), 8000);
+            }
+            showToast('☕ 雙倍咖啡！體型變大 1.5 倍！');
+          }
+          f.scaleTarget = nextScale;
           f.spinTimer = sSpin || 0;
 
           if (!f.isHuman) {
@@ -4934,8 +5020,11 @@
                 f.giantTimer = 8.0;
                 if (f.isLocalMe) {
                   const bar = document.getElementById('hud-buff-banner');
-                  bar.classList.remove('hidden');
-                  setTimeout(() => bar.classList.add('hidden'), 8000);
+                  if (bar) {
+                    bar.classList.remove('hidden');
+                    clearTimeout(bar._tid);
+                    bar._tid = setTimeout(() => bar.classList.add('hidden'), 8000);
+                  }
                   showToast('☕ 雙倍咖啡！體型變大 1.5 倍！');
                 }
               } else if (it.type === 'files') {
@@ -4943,26 +5032,6 @@
                 const bz = f.z - Math.cos(f.facing) * 1.4;
                 dropFileTrap(bx, bz, f.id);
                 if (f.isLocalMe) showToast('📁 已喺身後撒落一疊 File 夾陷阱！');
-              } else if (it.type === 'roar') {
-                spawnShockwave(f.x, f.z, 0x0284c7);
-                if (f.isLocalMe) showToast('📢 發動老闆怒吼波，震開周圍同事！');
-                fighters.forEach(o => {
-                  if (o.id === f.id || !o.alive) return;
-                  const dx = o.x - f.x;
-                  const dz = o.z - f.z;
-                  const dist = Math.hypot(dx, dz);
-                  if (dist < 5.5 && dist > 0.01) {
-                    const push = (1 - dist / 5.5) * 19 + 6;
-                    const dvx = (dx / dist) * push;
-                    const dvz = (dz / dist) * push;
-                    o.vx += dvx;
-                    o.vz += dvz;
-                    o.lastHitBy = f.id;
-                    if (o.isHuman && !o.isLocalMe) {
-                      sendKnockbackImpulse(o.id, dvx, dvz, 0, f.id);
-                    }
-                  }
-                });
               }
 
               itemsGroup.remove(it.mesh);
@@ -4985,7 +5054,7 @@
           for (let j = 0; j < fighters.length; j++) {
             const f = fighters[j];
             if (!f.alive || f.id === trap.ownerId || f.spinTimer > 0) continue;
-            if (Math.hypot(f.x - trap.x, f.z - trap.z) < f.radius + 0.42) {
+            if (Math.hypot(f.x - trap.x, f.z - trap.z) < f.radius + 0.62) {
               f.spinTimer = 1.5;
               f.vx *= 0.2;
               f.vz *= 0.2;

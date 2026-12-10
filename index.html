@@ -692,7 +692,7 @@
     // ==================== 混合香港邊緣 WebSocket 中繼 (Cloudflare Workers + Firebase 無縫回退) ====================
     // 填入你的 Cloudflare Worker WebSocket 網址（例如 'wss://office-brawl-relay.your-subdomain.workers.dev'）
     // 留空 '' 時會自動無縫使用 Firebase Realtime Database 增量同步，無需任何額外設定即可遊玩！
-    const CF_WS_ENDPOINT = '';
+    const CF_WS_ENDPOINT = 'wss://office-brawl.pika08300202.workers.dev';
 
     class EdgeRelaySocket {
       constructor() {
@@ -700,22 +700,39 @@
         this.roomCode = null;
         this.connected = false;
         this.reconnectTimer = null;
+        // 目前同樣連上中繼的玩家 ID（由伺服器廣播 {t:'peers'}），未在名單內的玩家自動回退 Firebase
+        this.peers = new Set();
+      }
+      hasPeer(pid) {
+        return this.connected && this.peers.has(pid);
       }
       connect(roomCode) {
         this.disconnect();
-        if (!CF_WS_ENDPOINT || !roomCode) return;
+        const localOverride = (location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+          ? (new URLSearchParams(location.search).get('relay') || '')
+          : '';
+        const endpoint = localOverride || CF_WS_ENDPOINT;
+        if (!endpoint || !roomCode) return;
         this.roomCode = roomCode;
-        const base = CF_WS_ENDPOINT.replace(/\/$/, '');
+        const base = endpoint.replace(/\/$/, '');
         const url = `${base}/room/${encodeURIComponent(roomCode)}?pid=${encodeURIComponent(myPlayerId)}`;
         try {
-          this.ws = new WebSocket(url);
-          this.ws.onopen = () => {
+          const ws = new WebSocket(url);
+          this.ws = ws;
+          ws.onopen = () => {
+            if (this.ws !== ws) return;
             this.connected = true;
           };
-          this.ws.onmessage = (ev) => {
+          ws.onmessage = (ev) => {
+            if (this.ws !== ws) return;
             try {
               const msg = JSON.parse(ev.data);
-              if (!msg || msg.s === myPlayerId) return;
+              if (!msg) return;
+              if (msg.t === 'peers') {
+                this.peers = new Set(Array.isArray(msg.ids) ? msg.ids : []);
+                return;
+              }
+              if (msg.s === myPlayerId) return;
               if (msg.t === 'p') {
                 handleIncomingRemotePos(msg.s, msg.d);
               } else if (msg.t === 'i' && msg.to === myPlayerId) {
@@ -723,13 +740,16 @@
               }
             } catch (e) {}
           };
-          this.ws.onclose = () => {
+          ws.onclose = () => {
+            if (this.ws !== ws) return;
             this.connected = false;
-            if (this.roomCode === activeConnectedRoom && CF_WS_ENDPOINT) {
+            this.peers = new Set();
+            if (this.roomCode === activeConnectedRoom && endpoint) {
               this.reconnectTimer = setTimeout(() => this.connect(this.roomCode), 1500);
             }
           };
-          this.ws.onerror = () => {
+          ws.onerror = () => {
+            if (this.ws !== ws) return;
             this.connected = false;
           };
         } catch (e) {
@@ -746,7 +766,7 @@
         }
       }
       sendImpulse(targetId, dvx, dvz, spin = 0, hitBy = '') {
-        if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+        if (!this.hasPeer(targetId) || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
         try {
           this.ws.send(JSON.stringify({ t: 'i', s: myPlayerId, to: targetId, dvx, dvz, spin, hitBy }));
           return true;
@@ -758,9 +778,11 @@
         clearTimeout(this.reconnectTimer);
         this.roomCode = null;
         this.connected = false;
+        this.peers = new Set();
         if (this.ws) {
-          try { this.ws.close(); } catch (e) {}
+          const ws = this.ws;
           this.ws = null;
+          try { ws.close(); } catch (e) {}
         }
       }
     }
@@ -802,6 +824,10 @@
     const handledImpulseIds = new Set();
     let localDashSeq = 0;
     let localDashGraceUntil = 0;
+    // 遠端位置外推上限（毫秒）與同一對玩家碰撞衝擊波冷卻（毫秒）
+    const NET_EXTRAPOLATE_MAX_MS = 200;
+    const IMPULSE_PAIR_COOLDOWN_MS = 250;
+    const collisionImpulseCooldown = new Map();
     let leaveConfirmTimer = null;
     let leaveConfirmArmed = false;
 
@@ -2708,6 +2734,7 @@
     }
 
     function clearBattleEntities() {
+      collisionImpulseCooldown.clear();
       while (entitiesGroup.children.length > 0) entitiesGroup.remove(entitiesGroup.children[0]);
       while (itemsGroup.children.length > 0) itemsGroup.remove(itemsGroup.children[0]);
       for (let i = 0; i < particles.length; i++) {
@@ -3046,13 +3073,17 @@
       if (!pid || pid === myPlayerId || !Array.isArray(arr)) return;
       const f = fighters.find(item => item.id === pid);
       if (!f || !f.alive) return;
+      const now = performance.now();
       f.netX = Number(arr[0]) || 0;
       f.netY = Number(arr[1]) || 0;
       f.netZ = Number(arr[2]) || 0;
-      f.vx = Number(arr[3]) || 0;
-      f.vz = Number(arr[4]) || 0;
+      if (!(state.isHost && f.hostImpulseGraceUntil && now < f.hostImpulseGraceUntil)) {
+        f.vx = Number(arr[3]) || 0;
+        f.vz = Number(arr[4]) || 0;
+      }
       f.netFacing = Number(arr[5]) || 0;
       f.dashTimer = Number(arr[6]) || 0;
+      f.netRecvAt = now;
     }
 
     function applyLocalKnockbackImpulse(dvx, dvz, spin = 0, hitBy = '') {
@@ -3066,6 +3097,7 @@
         localDashGraceUntil = performance.now() + 320;
         audio.bonk(1.1);
         state.shake = Math.max(state.shake, 0.35);
+        broadcastMyPosition(true);
       }
     }
 
@@ -4188,14 +4220,18 @@
         Math.round(me.dashTimer * 100) / 100
       ];
 
-      // 優先透過香港邊緣 WebSocket 中繼（~15ms），未設定時自動回退至 Firebase RTDB
-      if (!edgeRelay.sendPos(posPacket)) {
+      // 優先透過 Cloudflare WebSocket 中繼；只要有任何真人玩家尚未連上中繼，就同時寫入 Firebase 確保對方收得到
+      const sentViaRelay = edgeRelay.sendPos(posPacket);
+      const everyoneOnRelay = sentViaRelay && fighters.every(f => !f.isHuman || f.isLocalMe || edgeRelay.hasPeer(f.id));
+      if (!everyoneOnRelay) {
         set(ref(rtdb, `rooms/${activeConnectedRoom}/pos/${myPlayerId}`), posPacket).catch(() => {});
       }
     }
 
     function sendKnockbackImpulse(targetPlayerId, dvx, dvz, spin = 0, hitBy = '') {
       if (!activeConnectedRoom || !state.isHost || targetPlayerId === myPlayerId) return;
+      const targetF = fighters.find(item => item.id === targetPlayerId);
+      if (targetF) targetF.hostImpulseGraceUntil = performance.now() + 180;
       const rvx = Math.round(dvx * 10) / 10;
       const rvz = Math.round(dvz * 10) / 10;
       if (edgeRelay.sendImpulse(targetPlayerId, rvx, rvz, spin, hitBy)) return;
@@ -4216,16 +4252,18 @@
       lastHostSnapSent = now;
 
       // 緊湊陣列封包格式：[x, y, z, vx, vz, facing, scaleTarget, spinTimer, alive(0/1), elimOrder, kos]
+      // 真人玩家的座標已由各自的位置封包即時同步（房員端也不會採用快照裡的真人座標），因此這裡填 0 以縮小封包
       const fPack = {};
       for (let i = 0; i < fighters.length; i++) {
         const f = fighters[i];
+        const sendPos = !f.isHuman;
         fPack[f.id] = [
-          Math.round(f.x * 100) / 100,
-          Math.round(f.y * 100) / 100,
-          Math.round(f.z * 100) / 100,
-          Math.round(f.vx * 10) / 10,
-          Math.round(f.vz * 10) / 10,
-          Math.round(f.facing * 100) / 100,
+          sendPos ? Math.round(f.x * 100) / 100 : 0,
+          sendPos ? Math.round(f.y * 100) / 100 : 0,
+          sendPos ? Math.round(f.z * 100) / 100 : 0,
+          sendPos ? Math.round(f.vx * 10) / 10 : 0,
+          sendPos ? Math.round(f.vz * 10) / 10 : 0,
+          sendPos ? Math.round(f.facing * 100) / 100 : 0,
           f.scaleTarget,
           Math.round(f.spinTimer * 10) / 10,
           f.alive ? 1 : 0,
@@ -4330,17 +4368,14 @@
           f.scaleTarget = sScale || 1.0;
           f.spinTimer = sSpin || 0;
 
-          if (f.isLocalMe) {
-            f.netX = sx;
-            f.netY = sy;
-            f.netZ = sz;
-          } else if (!f.isHuman) {
+          if (!f.isHuman) {
             f.netX = sx;
             f.netY = sy;
             f.netZ = sz;
             f.netFacing = sfacing;
             f.vx = svx;
             f.vz = svz;
+            f.netRecvAt = performance.now();
           }
         });
       }
@@ -5037,9 +5072,12 @@
           f.x += f.vx * dt;
           f.z += f.vz * dt;
         } else {
-          // 遠端真人玩家（房主與其他房員皆透過 onChildChanged 收到即時增量座標並進行 60FPS 速度外推）
-          f.netX += f.vx * dt;
-          f.netZ += f.vz * dt;
+          // 遠端玩家（房主與其他房員皆透過增量座標並進行 60FPS 速度外推）
+          // 外推最多 NET_EXTRAPOLATE_MAX_MS，封包延遲時停在原地等待，避免衝過頭再被拉回
+          if (!f.netRecvAt || nowMs - f.netRecvAt < NET_EXTRAPOLATE_MAX_MS) {
+            f.netX += f.vx * dt;
+            f.netZ += f.vz * dt;
+          }
           f.x += (f.netX - f.x) * Math.min(1, dt * 16);
           f.z += (f.netZ - f.z) * Math.min(1, dt * 16);
           f.y += (f.netY - f.y) * Math.min(1, dt * 18);
@@ -5144,42 +5182,52 @@
               const velNormal = rvx * nx + rvz * nz;
 
               if (velNormal < 0) {
-                const aDash = a.dashTimer > 0;
-                const bDash = b.dashTimer > 0;
-                const rest = (aDash || bDash) ? 1.55 : 1.15;
+                // 遠端真人的座標/速度要等下個封包才會更新，期間每幀都會再判定一次碰撞；
+                // 同一對玩家在冷卻時間內只處理一次撞飛與特效，避免重複撞飛與大量網路寫入
+                const involvesRemoteHuman = (a.isHuman && !a.isLocalMe) || (b.isHuman && !b.isLocalMe);
+                const pairKey = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+                const pairReady = !involvesRemoteHuman || (nowMs - (collisionImpulseCooldown.get(pairKey) || 0) >= IMPULSE_PAIR_COOLDOWN_MS);
 
-                let impulse = -(1 + rest) * velNormal;
-                impulse /= (1 / a.mass + 1 / b.mass);
+                if (pairReady) {
+                  if (involvesRemoteHuman) collisionImpulseCooldown.set(pairKey, nowMs);
 
-                const extra = (aDash || bDash) ? 5.5 : 1.8;
-                const ix = (impulse + extra) * nx;
-                const iz = (impulse + extra) * nz;
+                  const aDash = a.dashTimer > 0;
+                  const bDash = b.dashTimer > 0;
+                  const rest = (aDash || bDash) ? 1.55 : 1.15;
 
-                a.vx -= ix / a.mass;
-                a.vz -= iz / a.mass;
-                b.vx += ix / b.mass;
-                b.vz += iz / b.mass;
+                  let impulse = -(1 + rest) * velNormal;
+                  impulse /= (1 / a.mass + 1 / b.mass);
 
-                if (aDash) b.lastHitBy = a.id;
-                if (bDash) a.lastHitBy = b.id;
+                  const extra = (aDash || bDash) ? 5.5 : 1.8;
+                  const ix = (impulse + extra) * nx;
+                  const iz = (impulse + extra) * nz;
 
-                if (a.isHuman && !a.isLocalMe) {
-                  sendKnockbackImpulse(a.id, -ix / a.mass, -iz / a.mass, 0, bDash ? b.id : '');
-                }
-                if (b.isHuman && !b.isLocalMe) {
-                  sendKnockbackImpulse(b.id, ix / b.mass, iz / b.mass, 0, aDash ? a.id : '');
-                }
+                  a.vx -= ix / a.mass;
+                  a.vz -= iz / a.mass;
+                  b.vx += ix / b.mass;
+                  b.vz += iz / b.mass;
 
-                a.squashY = 0.68;
-                b.squashY = 0.68;
+                  if (aDash) b.lastHitBy = a.id;
+                  if (bDash) a.lastHitBy = b.id;
 
-                const impact = Math.abs(velNormal) + (aDash || bDash ? 6 : 0);
-                if (impact > 5) {
-                  spawnParticles((a.x + b.x) * 0.5, 1.0, (a.z + b.z) * 0.5, 0xffffff, 8, 6);
-                  if (a.isLocalMe || b.isLocalMe) {
-                    audio.bonk(impact / 10);
-                    state.shake = Math.min(0.45, impact * 0.025);
-                    if (aDash || bDash) state.hitstop = 0.035;
+                  if (a.isHuman && !a.isLocalMe) {
+                    sendKnockbackImpulse(a.id, -ix / a.mass, -iz / a.mass, 0, bDash ? b.id : '');
+                  }
+                  if (b.isHuman && !b.isLocalMe) {
+                    sendKnockbackImpulse(b.id, ix / b.mass, iz / b.mass, 0, aDash ? a.id : '');
+                  }
+
+                  a.squashY = 0.68;
+                  b.squashY = 0.68;
+
+                  const impact = Math.abs(velNormal) + (aDash || bDash ? 6 : 0);
+                  if (impact > 5) {
+                    spawnParticles((a.x + b.x) * 0.5, 1.0, (a.z + b.z) * 0.5, 0xffffff, 8, 6);
+                    if (a.isLocalMe || b.isLocalMe) {
+                      audio.bonk(impact / 10);
+                      state.shake = Math.min(0.45, impact * 0.025);
+                      if (aDash || bDash) state.hitstop = 0.035;
+                    }
                   }
                 }
               }

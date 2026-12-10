@@ -1,0 +1,17 @@
+name = "office-brawl-relay"
+main = "src/index.js"
+compatibility_date = "2025-04-01"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "RelayRoom"
+
+# 免費方案只能使用 SQLite 版 Durable Objects
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayRoom"]
+
+[vars]
+# 可選：限制可連線的遊戲網址，逗號分隔，例如 "https://your-name.github.io"
+# 留空表示不限制
+ALLOWED_ORIGINS = ""

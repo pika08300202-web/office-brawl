@@ -1241,9 +1241,9 @@
     function getOptimalPixelRatio(inActiveMatch = false, squadCount = 1) {
       const dpr = window.devicePixelRatio || 1;
       if (inActiveMatch) {
-        return Math.min(dpr, squadCount >= 6 ? 1.2 : 1.35);
+        return Math.min(dpr, squadCount >= 6 ? 2.0 : 2.5);
       }
-      return Math.min(dpr, 1.5);
+      return Math.min(dpr, 3.0);
     }
 
     function syncAdaptivePixelRatio(inActiveMatch = false, squadCount = 1) {
@@ -1254,7 +1254,7 @@
 
     let renderer, scene, camera;
     try {
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: !isMobileDevice, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
       renderer.setPixelRatio(getOptimalPixelRatio(false, 1));
       renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.shadowMap.enabled = false;
@@ -1387,9 +1387,10 @@
     // ==================== 寫實地氈、木紋、黑黃警示條與白板貼圖 ====================
     function createCarpetTexture(baseHex, weaveHex) {
       const c = document.createElement('canvas');
-      c.width = 64;
-      c.height = 64;
+      c.width = 256;
+      c.height = 256;
       const ctx = c.getContext('2d');
+      ctx.scale(4, 4);
       ctx.fillStyle = baseHex;
       ctx.fillRect(0, 0, 64, 64);
       ctx.fillStyle = weaveHex;
@@ -1403,14 +1404,16 @@
       ctx.strokeRect(1, 1, 62, 62);
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 8;
       return tex;
     }
 
     function createOakWoodTexture(baseHex, grainHex) {
       const c = document.createElement('canvas');
-      c.width = 64;
-      c.height = 64;
+      c.width = 256;
+      c.height = 256;
       const ctx = c.getContext('2d');
+      ctx.scale(4, 4);
       ctx.fillStyle = baseHex;
       ctx.fillRect(0, 0, 64, 64);
       ctx.fillStyle = grainHex;
@@ -1423,14 +1426,16 @@
       ctx.strokeRect(0.75, 0.75, 62.5, 62.5);
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 8;
       return tex;
     }
 
     function createHazardStripeTexture() {
       const c = document.createElement('canvas');
-      c.width = 64;
-      c.height = 64;
+      c.width = 256;
+      c.height = 256;
       const ctx = c.getContext('2d');
+      ctx.scale(4, 4);
       ctx.fillStyle = '#facc15';
       ctx.fillRect(0, 0, 64, 64);
       ctx.fillStyle = '#1e293b';
@@ -1445,6 +1450,7 @@
       }
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 8;
       return tex;
     }
 
@@ -1685,7 +1691,7 @@
       }
     }
 
-    // ==================== 1024x512 高清晰各向異性服裝貼圖生成器 ====================
+    // ==================== 2048x1024 高清晰各向異性服裝貼圖生成器 ====================
     const pbrOutfitCache = {};
 
     function getTailoredOutfitMaps(outfitId, colObj) {
@@ -1693,9 +1699,10 @@
       if (pbrOutfitCache[key]) return pbrOutfitCache[key];
 
       const c = document.createElement('canvas');
-      c.width = 1024;
-      c.height = 512;
+      c.width = 2048;
+      c.height = 1024;
       const ctx = c.getContext('2d');
+      ctx.scale(2, 2);
       const cx = 512;
 
       if (outfitId === 'shirt') {
@@ -1956,7 +1963,7 @@
 
       const map = new THREE.CanvasTexture(c);
       map.colorSpace = THREE.SRGBColorSpace;
-      map.anisotropy = 4;
+      map.anisotropy = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 8;
       map.minFilter = THREE.LinearMipmapLinearFilter;
       map.magFilter = THREE.LinearFilter;
 
@@ -1967,59 +1974,59 @@
 
     // ==================== 60FPS 全局共用角色幾何與材質快取 (CHAR_GEO & CHAR_MAT) ====================
     const CHAR_GEO = {
-      baseRing: new THREE.RingGeometry(0.66, 0.82, 16),
-      pelvis: new THREE.CylinderGeometry(0.50, 0.56, 0.30, 14),
-      skirt: new THREE.CylinderGeometry(0.54, 0.63, 0.24, 14),
-      belt: new THREE.CylinderGeometry(0.515, 0.515, 0.065, 14),
+      baseRing: new THREE.RingGeometry(0.66, 0.82, 48),
+      pelvis: new THREE.CylinderGeometry(0.50, 0.56, 0.30, 28),
+      skirt: new THREE.CylinderGeometry(0.54, 0.63, 0.24, 28),
+      belt: new THREE.CylinderGeometry(0.515, 0.515, 0.065, 28),
       buckle: new THREE.BoxGeometry(0.14, 0.085, 0.06),
-      leg: new THREE.CylinderGeometry(0.15, 0.14, 0.22, 8),
+      leg: new THREE.CylinderGeometry(0.15, 0.14, 0.22, 16),
       shoe: new THREE.BoxGeometry(0.28, 0.16, 0.42),
       sole: new THREE.BoxGeometry(0.30, 0.045, 0.44),
-      torsoCyl: new THREE.CylinderGeometry(0.46, 0.52, 0.62, 20, 1, false),
-      shoulderCap: new THREE.SphereGeometry(0.465, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
-      collarRing: new THREE.TorusGeometry(0.24, 0.045, 6, 14),
-      sleeve: new THREE.CylinderGeometry(0.14, 0.15, 0.34, 8),
-      shoulderJoint: new THREE.SphereGeometry(0.145, 8, 6),
-      cuff: new THREE.CylinderGeometry(0.152, 0.155, 0.06, 8),
-      hand: new THREE.SphereGeometry(0.14, 8, 6),
-      head: new THREE.SphereGeometry(0.49, 16, 12),
-      ear: new THREE.SphereGeometry(0.105, 6, 6),
-      eye: new THREE.SphereGeometry(0.07, 8, 8),
-      glint: new THREE.SphereGeometry(0.024, 6, 6),
+      torsoCyl: new THREE.CylinderGeometry(0.46, 0.52, 0.62, 36, 1, false),
+      shoulderCap: new THREE.SphereGeometry(0.465, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      collarRing: new THREE.TorusGeometry(0.24, 0.045, 12, 28),
+      sleeve: new THREE.CylinderGeometry(0.14, 0.15, 0.34, 16),
+      shoulderJoint: new THREE.SphereGeometry(0.145, 16, 12),
+      cuff: new THREE.CylinderGeometry(0.152, 0.155, 0.06, 16),
+      hand: new THREE.SphereGeometry(0.14, 16, 12),
+      head: new THREE.SphereGeometry(0.49, 32, 24),
+      ear: new THREE.SphereGeometry(0.105, 12, 12),
+      eye: new THREE.SphereGeometry(0.07, 16, 16),
+      glint: new THREE.SphereGeometry(0.024, 12, 12),
       brow: new THREE.BoxGeometry(0.12, 0.024, 0.03),
-      smile: new THREE.TorusGeometry(0.072, 0.018, 5, 10, Math.PI),
-      blush: new THREE.SphereGeometry(0.072, 6, 6),
+      smile: new THREE.TorusGeometry(0.072, 0.018, 10, 24, Math.PI),
+      blush: new THREE.SphereGeometry(0.072, 12, 12),
       stainMain: new THREE.SphereGeometry(0.13, 6, 5),
       stainChest: new THREE.SphereGeometry(0.16, 6, 5),
       seed: new THREE.SphereGeometry(0.024, 4, 4),
       // 髮型共用幾何
-      napeHair: new THREE.SphereGeometry(0.51, 12, 8, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.32),
+      napeHair: new THREE.SphereGeometry(0.51, 28, 18, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.32),
       sideburn: new THREE.BoxGeometry(0.08, 0.22, 0.14),
-      capHairSide: new THREE.SphereGeometry(0.515, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      quiff: new THREE.SphereGeometry(0.22, 8, 6),
-      capHairBun: new THREE.SphereGeometry(0.515, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.57),
-      bun: new THREE.SphereGeometry(0.22, 10, 8),
-      scrunchie: new THREE.TorusGeometry(0.15, 0.038, 6, 12),
-      backHair: new THREE.SphereGeometry(0.52, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.6),
-      bang: new THREE.SphereGeometry(0.22, 8, 6),
-      baseHairSpiky: new THREE.SphereGeometry(0.51, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      capHairSide: new THREE.SphereGeometry(0.515, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      quiff: new THREE.SphereGeometry(0.22, 16, 12),
+      capHairBun: new THREE.SphereGeometry(0.515, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.57),
+      bun: new THREE.SphereGeometry(0.22, 16, 12),
+      scrunchie: new THREE.TorusGeometry(0.15, 0.038, 12, 24),
+      backHair: new THREE.SphereGeometry(0.52, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.6),
+      bang: new THREE.SphereGeometry(0.22, 16, 12),
+      baseHairSpiky: new THREE.SphereGeometry(0.51, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.52),
       spike: new THREE.ConeGeometry(0.13, 0.28, 5),
-      bobShell: new THREE.SphereGeometry(0.535, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.65),
+      bobShell: new THREE.SphereGeometry(0.535, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.65),
       frontBangs: new THREE.BoxGeometry(0.58, 0.16, 0.20),
       // 頭飾共用幾何
-      headsetArc: new THREE.TorusGeometry(0.57, 0.048, 6, 14, Math.PI),
-      headsetCup: new THREE.CylinderGeometry(0.15, 0.15, 0.09, 10),
+      headsetArc: new THREE.TorusGeometry(0.57, 0.048, 12, 32, Math.PI),
+      headsetCup: new THREE.CylinderGeometry(0.15, 0.15, 0.09, 20),
       headsetMic: new THREE.BoxGeometry(0.032, 0.032, 0.36),
-      crownBase: new THREE.CylinderGeometry(0.31, 0.25, 0.19, 10),
+      crownBase: new THREE.CylinderGeometry(0.31, 0.25, 0.19, 20),
       crownSpike: new THREE.ConeGeometry(0.068, 0.16, 5),
-      glassesRim: new THREE.TorusGeometry(0.122, 0.02, 6, 12),
-      glassesLens: new THREE.CircleGeometry(0.112, 10),
+      glassesRim: new THREE.TorusGeometry(0.122, 0.02, 10, 24),
+      glassesLens: new THREE.CircleGeometry(0.112, 20),
       glassesBridge: new THREE.BoxGeometry(0.11, 0.024, 0.024),
-      capDome: new THREE.SphereGeometry(0.54, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      capDome: new THREE.SphereGeometry(0.54, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.52),
       capButton: new THREE.SphereGeometry(0.05, 6, 6),
-      capBrim: new THREE.CylinderGeometry(0.41, 0.45, 0.055, 12, 1, false, -Math.PI * 0.45, Math.PI * 0.9),
-      catBand: new THREE.TorusGeometry(0.53, 0.032, 6, 14, Math.PI),
-      catEar: new THREE.ConeGeometry(0.14, 0.26, 6),
+      capBrim: new THREE.CylinderGeometry(0.41, 0.45, 0.055, 24, 1, false, -Math.PI * 0.45, Math.PI * 0.9),
+      catBand: new THREE.TorusGeometry(0.53, 0.032, 12, 32, Math.PI),
+      catEar: new THREE.ConeGeometry(0.14, 0.26, 12),
       // 配件共用幾何
       bag: new THREE.BoxGeometry(0.18, 0.40, 0.50),
       clasp: new THREE.BoxGeometry(0.20, 0.07, 0.11),
@@ -2466,13 +2473,13 @@
 
       if (!showSquad) {
         const podium = new THREE.Mesh(
-          new THREE.CylinderGeometry(1.48, 1.65, 0.22, 28),
+          new THREE.CylinderGeometry(1.48, 1.65, 0.22, 64),
           new THREE.MeshLambertMaterial({ map: TEX_OAK_LIGHT })
         );
         podium.position.set(0, 0.11, 0);
 
         const podiumTrim = new THREE.Mesh(
-          new THREE.TorusGeometry(1.52, 0.05, 8, 28),
+          new THREE.TorusGeometry(1.52, 0.05, 12, 64),
           new THREE.MeshLambertMaterial({ color: 0x334155 })
         );
         podiumTrim.rotation.x = Math.PI / 2;
@@ -2489,13 +2496,13 @@
       }
 
       const bigDeck = new THREE.Mesh(
-        new THREE.CylinderGeometry(4.6, 4.9, 0.24, 36),
+        new THREE.CylinderGeometry(4.6, 4.9, 0.24, 64),
         new THREE.MeshLambertMaterial({ map: TEX_OAK_LIGHT })
       );
       bigDeck.position.set(0, 0.12, -1.2);
 
       const bigTrim = new THREE.Mesh(
-        new THREE.TorusGeometry(4.68, 0.06, 8, 36),
+        new THREE.TorusGeometry(4.68, 0.06, 12, 64),
         new THREE.MeshLambertMaterial({ color: 0x334155 })
       );
       bigTrim.rotation.x = Math.PI / 2;
@@ -3840,7 +3847,7 @@
 
       syncAdaptivePixelRatio(true, spawnedRoster.length);
 
-      const enableArenaLod = spawnedRoster.length >= 6;
+      const enableArenaLod = false;
 
       spawnedRoster.forEach((p) => {
         const sx = p.sx ?? 0;

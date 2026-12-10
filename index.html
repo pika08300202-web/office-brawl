@@ -358,7 +358,7 @@
           <div class="grid grid-cols-3 gap-1.5 text-[11px] font-extrabold text-slate-800 text-center">
             <div class="bg-white py-1.5 px-1 rounded-xl border border-slate-200">☕ 雙倍咖啡變大</div>
             <div class="bg-white py-1.5 px-1 rounded-xl border border-slate-200">📁 File夾滑倒陷阱</div>
-            <div class="bg-white py-1.5 px-1 rounded-xl border border-slate-200">📢 老闆怒吼震飛波</div>
+            <div class="bg-white py-1.5 px-1 rounded-xl border border-slate-200">🛡️ 免OT反彈護盾</div>
           </div>
         </div>
       </div>
@@ -2037,7 +2037,9 @@
       coffeeSleeve: new THREE.CylinderGeometry(0.14, 0.13, 0.13, 10),
       fileFolder: new THREE.BoxGeometry(0.44, 0.075, 0.36),
       jetTank: new THREE.CylinderGeometry(0.135, 0.135, 0.60, 8),
-      jetNozzle: new THREE.ConeGeometry(0.135, 0.18, 8)
+      jetNozzle: new THREE.ConeGeometry(0.135, 0.18, 8),
+      shieldBubble: new THREE.SphereGeometry(1.12, 28, 20),
+      shieldRing: new THREE.TorusGeometry(0.96, 0.035, 10, 32)
     };
 
     const CHAR_MAT = {
@@ -2070,7 +2072,9 @@
       playerRing: new THREE.MeshBasicMaterial({ color: 0xd97706, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
       fileYellow: new THREE.MeshLambertMaterial({ color: 0xfef08a }),
       fileBlue: new THREE.MeshLambertMaterial({ color: 0xbae6fd }),
-      filePink: new THREE.MeshLambertMaterial({ color: 0xfecdd3 })
+      filePink: new THREE.MeshLambertMaterial({ color: 0xfecdd3 }),
+      shieldBubble: new THREE.MeshPhongMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.35, specular: 0xffffff, shininess: 60, transparent: true, opacity: 0.32, depthWrite: false }),
+      shieldRing: new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.78 })
     };
 
     const colorMatCache = new Map();
@@ -2431,12 +2435,22 @@
         });
       }
 
+      const shieldGroup = new THREE.Group();
+      shieldGroup.visible = false;
+      const shieldSphere = new THREE.Mesh(CHAR_GEO.shieldBubble, CHAR_MAT.shieldBubble);
+      shieldSphere.position.y = 1.12;
+      const shieldOrbit = new THREE.Mesh(CHAR_GEO.shieldRing, CHAR_MAT.shieldRing);
+      shieldOrbit.position.y = 1.12;
+      shieldOrbit.rotation.x = Math.PI / 2.4;
+      shieldGroup.add(shieldSphere, shieldOrbit);
+      bodyPivot.add(shieldGroup);
+
       const nameAnchor = new THREE.Object3D();
       nameAnchor.position.set(0, 2.58, 0);
       root.add(nameAnchor);
       const tracker = registerNameplate(nameAnchor, nameText, isPlayer, isLobbyCompact, null);
 
-      return { root, bodyPivot, baseRing, nameAnchor, tracker, tomatoStainGroup };
+      return { root, bodyPivot, baseRing, nameAnchor, tracker, tomatoStainGroup, shieldGroup };
     }
 
     // ==================== 建構封面 3D 背景角色 ====================
@@ -2657,7 +2671,8 @@
 
     const POWERUP_POOL = [
       { id: 'coffee', color: 0x78350f },
-      { id: 'files', color: 0xeab308 }
+      { id: 'files', color: 0xeab308 },
+      { id: 'shield', color: 0x0284c7 }
     ];
 
     function createPowerupMesh(typeId, x, y, z) {
@@ -2700,6 +2715,34 @@
         sipper.position.set(0, 0.46, 0.22);
 
         group.add(ring, cup, sleeve, lid, lidRim, sipper);
+      } else if (typeId === 'shield') {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.48, 0.62, 32),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.82 })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = -0.34;
+
+        const orb = new THREE.Mesh(
+          new THREE.SphereGeometry(0.44, 24, 18),
+          CHAR_MAT.shieldBubble
+        );
+        orb.position.y = 0.06;
+
+        const core = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.27, 0.22, 0.10, 6),
+          new THREE.MeshLambertMaterial({ color: 0x0284c7 })
+        );
+        core.rotation.x = Math.PI / 2;
+        core.position.y = 0.06;
+
+        const rim = new THREE.Mesh(
+          new THREE.TorusGeometry(0.25, 0.032, 8, 6),
+          new THREE.MeshLambertMaterial({ color: 0xfacc15 })
+        );
+        rim.position.y = 0.06;
+
+        group.add(ring, orb, core, rim);
       } else {
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(0.54, 0.68, 32),
@@ -3956,6 +3999,7 @@
           dashCd: 0,
           dashTimer: 0,
           giantTimer: 0,
+          shieldTimer: 0,
           spinTimer: 0,
           tomatoStainTimer: 0,
           alive: true,
@@ -4332,7 +4376,7 @@
       if (now - lastHostSnapSent < 100) return; // 10 Hz 節流
       lastHostSnapSent = now;
 
-      // 緊湊陣列封包格式：[x, y, z, vx, vz, facing, scaleTarget, spinTimer, alive(0/1), elimOrder, kos]
+      // 緊湊陣列封包格式：[x, y, z, vx, vz, facing, scaleTarget, spinTimer, alive(0/1), elimOrder, kos, shieldTimer]
       // 真人玩家的座標已由各自的位置封包即時同步（房員端也不會採用快照裡的真人座標），因此這裡填 0 以縮小封包
       const fPack = {};
       for (let i = 0; i < fighters.length; i++) {
@@ -4349,7 +4393,8 @@
           Math.round(f.spinTimer * 10) / 10,
           f.alive ? 1 : 0,
           f.elimOrder,
-          f.kos
+          f.kos,
+          Math.round((f.shieldTimer || 0) * 10) / 10
         ];
       }
 
@@ -4426,7 +4471,7 @@
         fighters.forEach(f => {
           const arr = s.f[f.id];
           if (!Array.isArray(arr)) return;
-          const [sx, sy, sz, svx, svz, sfacing, sScale, sSpin, sAliveInt, sElim, sKos] = arr;
+          const [sx, sy, sz, svx, svz, sfacing, sScale, sSpin, sAliveInt, sElim, sKos, sShield] = arr;
           const sAlive = sAliveInt === 1;
 
           if (f.alive && !sAlive) {
@@ -4460,6 +4505,12 @@
           }
           f.scaleTarget = nextScale;
           f.spinTimer = sSpin || 0;
+          const nextShield = Number(sShield) || 0;
+          if (f.isLocalMe && !state.isHost && nextShield > 0 && (f.shieldTimer || 0) <= 0) {
+            audio.powerup();
+            showToast('🛡️ 獲得免 OT 反彈護盾（擋 1 次衝撞或持續 10 秒）！');
+          }
+          f.shieldTimer = nextShield;
 
           if (!f.isHuman) {
             f.netX = sx;
@@ -5032,6 +5083,10 @@
                 const bz = f.z - Math.cos(f.facing) * 1.4;
                 dropFileTrap(bx, bz, f.id);
                 if (f.isLocalMe) showToast('📁 已喺身後撒落一疊 File 夾陷阱！');
+              } else if (it.type === 'shield') {
+                f.shieldTimer = 10.0;
+                spawnParticles(it.x, 1, it.z, 0x38bdf8, 16, 6);
+                if (f.isLocalMe) showToast('🛡️ 獲得免 OT 反彈護盾（擋 1 次衝撞或持續 10 秒）！');
               }
 
               itemsGroup.remove(it.mesh);
@@ -5092,6 +5147,16 @@
           if (f.meshObj.tomatoStainGroup) f.meshObj.tomatoStainGroup.visible = true;
         } else if (f.meshObj.tomatoStainGroup && f.meshObj.tomatoStainGroup.visible) {
           f.meshObj.tomatoStainGroup.visible = false;
+        }
+
+        if (f.shieldTimer > 0) {
+          f.shieldTimer = Math.max(0, f.shieldTimer - dt);
+          if (f.meshObj.shieldGroup) {
+            f.meshObj.shieldGroup.visible = true;
+            f.meshObj.shieldGroup.rotation.y += dt * 3.2;
+          }
+        } else if (f.meshObj.shieldGroup && f.meshObj.shieldGroup.visible) {
+          f.meshObj.shieldGroup.visible = false;
         }
 
         if (f.giantTimer > 0) {
@@ -5269,6 +5334,8 @@
 
                   const aDash = a.dashTimer > 0;
                   const bDash = b.dashTimer > 0;
+                  const aShield = (a.shieldTimer || 0) > 0;
+                  const bShield = (b.shieldTimer || 0) > 0;
                   const rest = (aDash || bDash) ? 1.55 : 1.15;
 
                   let impulse = -(1 + rest) * velNormal;
@@ -5278,19 +5345,52 @@
                   const ix = (impulse + extra) * nx;
                   const iz = (impulse + extra) * nz;
 
-                  a.vx -= ix / a.mass;
-                  a.vz -= iz / a.mass;
-                  b.vx += ix / b.mass;
-                  b.vz += iz / b.mass;
+                  let dvxA = -ix / a.mass;
+                  let dvzA = -iz / a.mass;
+                  let dvxB = ix / b.mass;
+                  let dvzB = iz / b.mass;
 
                   if (aDash) b.lastHitBy = a.id;
                   if (bDash) a.lastHitBy = b.id;
 
-                  if (a.isHuman && !a.isLocalMe) {
-                    sendKnockbackImpulse(a.id, -ix / a.mass, -iz / a.mass, 0, bDash ? b.id : '');
+                  if (aShield && !bShield) {
+                    a.shieldTimer = 0;
+                    dvxA = 0;
+                    dvzA = 0;
+                    dvxB = (ix / b.mass) * 1.65 + nx * 6.5;
+                    dvzB = (iz / b.mass) * 1.65 + nz * 6.5;
+                    b.lastHitBy = a.id;
+                    spawnShockwave(a.x, a.z, 0x38bdf8);
+                    if (a.isLocalMe) showToast('🛡️ 護盾成功反彈對手衝撞！');
+                  } else if (bShield && !aShield) {
+                    b.shieldTimer = 0;
+                    dvxB = 0;
+                    dvzB = 0;
+                    dvxA = -(ix / a.mass) * 1.65 - nx * 6.5;
+                    dvzA = -(iz / a.mass) * 1.65 - nz * 6.5;
+                    a.lastHitBy = b.id;
+                    spawnShockwave(b.x, b.z, 0x38bdf8);
+                    if (b.isLocalMe) showToast('🛡️ 護盾成功反彈對手衝撞！');
+                  } else if (aShield && bShield) {
+                    a.shieldTimer = 0;
+                    b.shieldTimer = 0;
+                    dvxA *= 1.45;
+                    dvzA *= 1.45;
+                    dvxB *= 1.45;
+                    dvzB *= 1.45;
+                    spawnShockwave((a.x + b.x) * 0.5, (a.z + b.z) * 0.5, 0x38bdf8);
                   }
-                  if (b.isHuman && !b.isLocalMe) {
-                    sendKnockbackImpulse(b.id, ix / b.mass, iz / b.mass, 0, aDash ? a.id : '');
+
+                  a.vx += dvxA;
+                  a.vz += dvzA;
+                  b.vx += dvxB;
+                  b.vz += dvzB;
+
+                  if (a.isHuman && !a.isLocalMe && (dvxA !== 0 || dvzA !== 0)) {
+                    sendKnockbackImpulse(a.id, dvxA, dvzA, 0, (bDash || bShield) ? b.id : '');
+                  }
+                  if (b.isHuman && !b.isLocalMe && (dvxB !== 0 || dvzB !== 0)) {
+                    sendKnockbackImpulse(b.id, dvxB, dvzB, 0, (aDash || aShield) ? a.id : '');
                   }
 
                   a.squashY = 0.68;

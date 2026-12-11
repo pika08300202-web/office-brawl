@@ -734,21 +734,31 @@
               }
               if (msg.s === myPlayerId) return;
               if (msg.t === 'p') {
-                handleIncomingRemotePos(msg.s, msg.d);
+                handleIncomingRemotePos(msg.s, msg.d, true);
               } else if (msg.t === 's' && !state.isHost) {
+                lastWsSnapRecvAt = performance.now();
                 if (msg.d && (state.screen === 'PLAYING' || state.screen === 'COUNTDOWN' || state.screen === 'GAMEOVER')) {
-                  applyHostSnapshot(msg.d);
+                  applyHostSnapshot(msg.d, true);
                 }
               } else if (msg.t === 'i' && msg.to === myPlayerId) {
                 applyLocalKnockbackImpulse(msg.dvx, msg.dvz, msg.spin || 0, msg.hitBy || '');
               }
             } catch (e) {}
           };
-          ws.onclose = () => {
+          ws.onclose = (ev) => {
             if (this.ws !== ws) return;
             this.connected = false;
             this.peers = new Set();
-            if (this.roomCode === activeConnectedRoom && endpoint) {
+            if (ev && ev.code === 4000) {
+              const replacedRoom = activeConnectedRoom;
+              activeConnectedRoom = null;
+              detachRoomListeners();
+              if (rtdb && replacedRoom) {
+                try { onDisconnect(ref(rtdb, `rooms/${replacedRoom}/players/${myPlayerId}`)).cancel().catch(() => {}); } catch (e) {}
+              }
+              return;
+            }
+            if (this.roomCode === activeConnectedRoom && endpoint && !document.hidden) {
               this.reconnectTimer = setTimeout(() => this.connect(this.roomCode), 1500);
             }
           };
@@ -801,16 +811,30 @@
     }
     const edgeRelay = new EdgeRelaySocket();
 
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && activeConnectedRoom && !edgeRelay.connected) {
+        edgeRelay.connect(activeConnectedRoom);
+      }
+    });
+
     let myPlayerId = '';
+    const isLocalTestHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    const forceNewId = new URLSearchParams(location.search).get('newid') === '1';
     try {
-      myPlayerId = sessionStorage.getItem('ob_player_id') || '';
+      const storage = (isLocalTestHost || forceNewId) ? sessionStorage : localStorage;
+      myPlayerId = forceNewId ? '' : (storage.getItem('ob_player_id') || '');
       if (!myPlayerId) {
         myPlayerId = 'p_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36);
-        sessionStorage.setItem('ob_player_id', myPlayerId);
+        if (!forceNewId) storage.setItem('ob_player_id', myPlayerId);
       }
     } catch (e) {
       myPlayerId = 'p_' + Math.random().toString(36).slice(2, 10);
     }
+
+    let savedPlayerName = '';
+    try {
+      savedPlayerName = (localStorage.getItem('ob_player_name') || '').trim();
+    } catch (e) {}
 
     // 獨立細粒度監聽器，避免高頻 snapshot/pos 觸發房間資料重繪
     let metaUnsubscribe = null;
@@ -826,12 +850,17 @@
 
     let activeConnectedRoom = null;
     let lastClientPosSent = 0;
+    let lastFirebasePosSent = 0;
+    let myPosSeq = 0;
     let lastSentPosX = 0;
     let lastSentPosZ = 0;
     let lastSentDashState = 0;
 
     let lastHostSnapSent = 0;
     let lastFirebaseSnapSent = 0;
+    let hostSnapSeq = 0;
+    let lastAppliedSnapSeq = 0;
+    let lastWsSnapRecvAt = 0;
     let lastSnapshotDigest = '';
     let lastBroadcastedTileStr = '';
     let lastProcessedMatchNonce = 0;
@@ -839,7 +868,7 @@
     let localDashSeq = 0;
     let localDashGraceUntil = 0;
     // 遠端位置外推上限（毫秒）與同一對玩家碰撞衝擊波冷卻（毫秒）
-    const NET_EXTRAPOLATE_MAX_MS = 200;
+    const NET_EXTRAPOLATE_MAX_MS = 160;
     const IMPULSE_PAIR_COOLDOWN_MS = 250;
     const collisionImpulseCooldown = new Map();
     let leaveConfirmTimer = null;
@@ -930,13 +959,15 @@
       } catch (e) {}
     }
 
-    window.addEventListener('beforeunload', () => {
+    function cleanupRoomPresenceOnExit() {
       if (rtdb && activeConnectedRoom) {
         try {
           remove(ref(rtdb, `rooms/${activeConnectedRoom}/players/${myPlayerId}`));
         } catch (e) {}
       }
-    });
+    }
+    window.addEventListener('beforeunload', cleanupRoomPresenceOnExit);
+    window.addEventListener('pagehide', cleanupRoomPresenceOnExit);
 
     // ==================== Web Audio 辦公室主題合成音效 ====================
     class OfficeSoundFX {
@@ -1220,7 +1251,7 @@
       isHost: true,
       hostId: myPlayerId,
       roomCode: '8824',
-      playerName: '準時收工王',
+      playerName: savedPlayerName || '準時收工王',
       lobbyStatus: 'ready',
       mode: 'classic',
       mapSize: 9,
@@ -2891,6 +2922,12 @@
       flyingTomatoes = [];
       lastBroadcastedTileStr = '';
       lastSnapshotDigest = '';
+      myPosSeq = 0;
+      hostSnapSeq = 0;
+      lastAppliedSnapSeq = 0;
+      lastWsSnapRecvAt = 0;
+      lastFirebasePosSent = 0;
+      lastFirebaseSnapSent = 0;
       lastDashText = '';
       lastAliveText = '';
       lastTimerText = '';
@@ -3114,10 +3151,20 @@
           const playersSnap = await get(ref(rtdb, `rooms/${code}/players`));
           const botsSnap = await get(ref(rtdb, `rooms/${code}/bots`));
           const playersData = playersSnap.exists() ? playersSnap.val() : {};
-          const currentHumans = Object.keys(playersData).length;
+          const normMyName = myProfile.name.trim().toLowerCase();
+          const staleSameNameIds = (normMyName && normMyName !== '準時收工王')
+            ? Object.keys(playersData).filter(pid => {
+                if (pid === myPlayerId) return false;
+                const p = playersData[pid];
+                return p && (p.name || '').trim().toLowerCase() === normMyName;
+              })
+            : [];
+          const activeHumansCount = Object.keys(playersData).filter(
+            pid => pid === myPlayerId || !staleSameNameIds.includes(pid)
+          ).length;
           const currentBots = botsSnap.exists() ? Object.keys(botsSnap.val()).length : 0;
 
-          if (currentHumans + currentBots >= 8 && !playersData[myPlayerId]) {
+          if (activeHumansCount + currentBots >= 8 && !playersData[myPlayerId]) {
             if (confirmLabel) confirmLabel.textContent = '確認角色，進入房間大廳';
             showToast(`房號 #${code} 會議室已滿 8 人！`);
             return;
@@ -3126,6 +3173,13 @@
             if (confirmLabel) confirmLabel.textContent = '確認角色，進入房間大廳';
             showToast(`房號 #${code} 正在進行對戰中，請稍後再加入！`);
             return;
+          }
+          for (const oldPid of staleSameNameIds) {
+            await remove(ref(rtdb, `rooms/${code}/players/${oldPid}`)).catch(() => {});
+            await remove(ref(rtdb, `rooms/${code}/pos/${oldPid}`)).catch(() => {});
+            if (mVal.hostId === oldPid) {
+              await update(ref(rtdb, `rooms/${code}/meta`), { hostId: myPlayerId }).catch(() => {});
+            }
           }
           await set(ref(rtdb, `rooms/${code}/players/${myPlayerId}`), myProfile);
         }
@@ -3210,10 +3264,14 @@
       }
     }
 
-    function handleIncomingRemotePos(pid, arr) {
+    function handleIncomingRemotePos(pid, arr, fromRelay = false) {
       if (!pid || pid === myPlayerId || !Array.isArray(arr)) return;
+      if (!fromRelay && edgeRelay.hasPeer(pid)) return;
       const f = fighters.find(item => item.id === pid);
       if (!f || !f.alive) return;
+      const seq = Number(arr[7]) || 0;
+      if (seq > 0 && f.lastPosSeq && seq <= f.lastPosSeq) return;
+      if (seq > 0) f.lastPosSeq = seq;
       const now = performance.now();
       f.netX = Number(arr[0]) || 0;
       f.netY = Number(arr[1]) || 0;
@@ -3331,7 +3389,7 @@
         if (state.isHost) return;
         const s = snap.val();
         if (!s || (state.screen !== 'PLAYING' && state.screen !== 'COUNTDOWN' && state.screen !== 'GAMEOVER')) return;
-        applyHostSnapshot(s);
+        applyHostSnapshot(s, false);
       });
 
       // 7. 監聽事件驅動型道具與陷阱狀態（僅在生成/拾取/觸發/過期時更新）
@@ -3603,10 +3661,24 @@
         return;
       }
       state.playerName = nameVal;
+      try {
+        localStorage.setItem('ob_player_name', state.playerName);
+      } catch (e) {}
 
       if (activeConnectedRoom) {
         audio.powerup();
         if (rtdb) {
+          const normMyName = state.playerName.trim().toLowerCase();
+          if (normMyName && normMyName !== '準時收工王') {
+            for (const oldPid of Object.keys(latestPlayersMap)) {
+              if (oldPid === myPlayerId || edgeRelay.hasPeer(oldPid)) continue;
+              const p = latestPlayersMap[oldPid];
+              if (p && (p.name || '').trim().toLowerCase() === normMyName) {
+                await remove(ref(rtdb, `rooms/${activeConnectedRoom}/players/${oldPid}`)).catch(() => {});
+                await remove(ref(rtdb, `rooms/${activeConnectedRoom}/pos/${oldPid}`)).catch(() => {});
+              }
+            }
+          }
           await update(ref(rtdb, `rooms/${activeConnectedRoom}/players/${myPlayerId}`), {
             name: state.playerName,
             style: { ...state.playerStyle },
@@ -4348,7 +4420,7 @@
       const dashActive = me.dashTimer > 0 ? 1 : 0;
 
       const movedEnough = Math.hypot(rx - lastSentPosX, rz - lastSentPosZ) >= 0.03 || dashActive !== lastSentDashState;
-      const minInterval = movedEnough ? (edgeRelay.connected ? 48 : 95) : 380;
+      const minInterval = movedEnough ? (edgeRelay.connected ? 62 : 95) : 400;
       if (!forceImmediate && (now - lastClientPosSent < minInterval)) return;
 
       lastClientPosSent = now;
@@ -4363,13 +4435,15 @@
         Math.round(me.vx * 10) / 10,
         Math.round(me.vz * 10) / 10,
         Math.round(me.facing * 100) / 100,
-        Math.round(me.dashTimer * 100) / 100
+        Math.round(me.dashTimer * 100) / 100,
+        ++myPosSeq
       ];
 
-      // 優先透過 Cloudflare WebSocket 中繼；只要有任何真人玩家尚未連上中繼，就同時寫入 Firebase 確保對方收得到
+      // 優先透過 Cloudflare WebSocket 中繼；只要有存活真人玩家尚未連上中繼，才節流回退 Firebase
       const sentViaRelay = edgeRelay.sendPos(posPacket);
-      const everyoneOnRelay = sentViaRelay && fighters.every(f => !f.isHuman || f.isLocalMe || edgeRelay.hasPeer(f.id));
-      if (!everyoneOnRelay) {
+      const everyoneOnRelay = sentViaRelay && fighters.every(f => !f.alive || !f.isHuman || f.isLocalMe || edgeRelay.hasPeer(f.id));
+      if (!everyoneOnRelay && (forceImmediate || now - lastFirebasePosSent >= 130)) {
+        lastFirebasePosSent = now;
         set(ref(rtdb, `rooms/${activeConnectedRoom}/pos/${myPlayerId}`), posPacket).catch(() => {});
       }
     }
@@ -4394,7 +4468,7 @@
     function broadcastHostSnapshot(forceImmediate = false) {
       if (!rtdb || !activeConnectedRoom || !state.isHost) return;
       const now = performance.now();
-      const snapInterval = edgeRelay.connected ? 66 : 100;
+      const snapInterval = edgeRelay.connected ? 90 : 110;
       if (!forceImmediate && (now - lastHostSnapSent < snapInterval)) return;
       lastHostSnapSent = now;
 
@@ -4430,7 +4504,8 @@
       const payload = {
         t: state.timeLeft,
         f: fPack,
-        o: state.screen === 'GAMEOVER' ? 1 : 0
+        o: state.screen === 'GAMEOVER' ? 1 : 0,
+        n: lastProcessedMatchNonce
       };
 
       if (state.mode === 'bomb') {
@@ -4440,10 +4515,11 @@
       const digest = JSON.stringify(payload);
       if (!forceImmediate && digest === lastSnapshotDigest) return;
       lastSnapshotDigest = digest;
+      payload.q = ++hostSnapSeq;
 
       const sentViaRelay = edgeRelay.sendSnapshot(payload);
-      const everyoneOnRelay = sentViaRelay && fighters.every(f => !f.isHuman || f.isLocalMe || edgeRelay.hasPeer(f.id));
-      if (forceImmediate || !everyoneOnRelay || (now - lastFirebaseSnapSent >= 1200)) {
+      const everyoneOnRelay = sentViaRelay && fighters.every(f => !f.alive || !f.isHuman || f.isLocalMe || edgeRelay.hasPeer(f.id));
+      if (forceImmediate || (!everyoneOnRelay && now - lastFirebaseSnapSent >= 180)) {
         lastFirebaseSnapSent = now;
         set(ref(rtdb, `rooms/${activeConnectedRoom}/snapshot`), payload).catch(() => {});
       }
@@ -4489,7 +4565,14 @@
       });
     }
 
-    function applyHostSnapshot(s) {
+    function applyHostSnapshot(s, fromRelay = false) {
+      if (!s || typeof s !== 'object') return;
+      if (s.n && lastProcessedMatchNonce && s.n !== lastProcessedMatchNonce) return;
+      if (!fromRelay && edgeRelay.hasPeer(state.hostId) && (performance.now() - lastWsSnapRecvAt < 1500) && s.o !== 1) return;
+      if (typeof s.q === 'number') {
+        if (s.q <= lastAppliedSnapSeq) return;
+        lastAppliedSnapSeq = s.q;
+      }
       if (typeof s.t === 'number') {
         state.timeLeft = s.t;
         const maxT = state.mode === 'bomb' ? 120 : 90;
@@ -4578,7 +4661,11 @@
         }
       }
 
-      checkVictory(s.o === 1);
+      if (s.o === 1) {
+        checkVictory(true);
+      } else if (state.screen === 'PLAYING') {
+        checkVictory(false);
+      }
     }
 
     // ==================== O(1) 空間網格地磚查詢 ====================
@@ -5243,18 +5330,18 @@
           f.x += f.vx * dt;
           f.z += f.vz * dt;
         } else {
-          // 遠端玩家（房主與其他房員皆透過增量座標並進行 60FPS 阻尼外推）
-          // 外推最多 NET_EXTRAPOLATE_MAX_MS，並套用相同的地面阻力衰減，避免轉彎或煞車時衝過頭再被拉回
+          // 遠端玩家（房主與其他房員皆透過增量座標並進行 60FPS 速度外推，不額外衰減 f.vx/f.vz 以免碰撞速度被歸零及卡頓）
           if (!f.netRecvAt || nowMs - f.netRecvAt < NET_EXTRAPOLATE_MAX_MS) {
-            const remoteFriction = f.dashTimer > 0 ? 0.96 : 0.87;
-            const decay = Math.pow(remoteFriction, dt * 60);
-            f.vx *= decay;
-            f.vz *= decay;
             f.netX += f.vx * dt;
             f.netZ += f.vz * dt;
           }
-          f.x += (f.netX - f.x) * Math.min(1, dt * 20);
-          f.z += (f.netZ - f.z) * Math.min(1, dt * 20);
+          if (Math.hypot(f.netX - f.x, f.netZ - f.z) > 4.5) {
+            f.x = f.netX;
+            f.z = f.netZ;
+          } else {
+            f.x += (f.netX - f.x) * Math.min(1, dt * 16);
+            f.z += (f.netZ - f.z) * Math.min(1, dt * 16);
+          }
           if (!state.isHost || f.netY <= f.y || isOnSolidGround(f.x, f.z)) {
             f.y += (f.netY - f.y) * Math.min(1, dt * 18);
           }
@@ -5353,6 +5440,8 @@
               a.z -= nz * overlap * (b.mass / totalMass);
               b.x += nx * overlap * (a.mass / totalMass);
               b.z += nz * overlap * (a.mass / totalMass);
+              if (!a.isLocalMe) { a.netX = a.x; a.netZ = a.z; }
+              if (!b.isLocalMe) { b.netX = b.x; b.netZ = b.z; }
 
               const rvx = b.vx - a.vx;
               const rvz = b.vz - a.vz;
@@ -5448,54 +5537,6 @@
         }
         broadcastHostSnapshot();
         checkVictory();
-      } else if (state.screen === 'PLAYING' && !state.isHost) {
-        const me = fighters.find(f => f.isLocalMe && f.alive && f.y >= -0.4);
-        if (me) {
-          for (let i = 0; i < fighters.length; i++) {
-            const other = fighters[i];
-            if (other.id === me.id || !other.alive || other.y < -0.4) continue;
-            const dx = other.x - me.x;
-            const dz = other.z - me.z;
-            const dist = Math.hypot(dx, dz);
-            const minDist = me.radius + other.radius;
-            if (dist < minDist && dist > 0.001) {
-              const nx = dx / dist;
-              const nz = dz / dist;
-              const overlap = minDist - dist;
-              const totalMass = me.mass + other.mass;
-              me.x -= nx * overlap * (other.mass / totalMass);
-              me.z -= nz * overlap * (other.mass / totalMass);
-              other.x += nx * overlap * (me.mass / totalMass);
-              other.z += nz * overlap * (me.mass / totalMass);
-
-              const rvx = other.vx - me.vx;
-              const rvz = other.vz - me.vz;
-              const velNormal = rvx * nx + rvz * nz;
-              const pairKey = me.id < other.id ? `${me.id}|${other.id}` : `${other.id}|${me.id}`;
-              if (velNormal < 0 && (nowMs - (collisionImpulseCooldown.get(pairKey) || 0) >= IMPULSE_PAIR_COOLDOWN_MS)) {
-                collisionImpulseCooldown.set(pairKey, nowMs);
-                // 避免在等待房主判定期間直接穿過對方身體
-                const myNormalVel = me.vx * nx + me.vz * nz;
-                if (myNormalVel > 0) {
-                  me.vx -= myNormalVel * nx;
-                  me.vz -= myNormalVel * nz;
-                }
-                me.vx -= nx * 1.6;
-                me.vz -= nz * 1.6;
-                me.squashY = 0.68;
-                other.squashY = 0.68;
-                const impact = Math.abs(velNormal) + (me.dashTimer > 0 || other.dashTimer > 0 ? 6 : 0);
-                if (impact > 5) {
-                  spawnParticles((me.x + other.x) * 0.5, 1.0, (me.z + other.z) * 0.5, 0xffffff, 8, 6);
-                  audio.bonk(impact / 10);
-                  state.shake = Math.min(0.45, impact * 0.025);
-                  if (me.dashTimer > 0 || other.dashTimer > 0) state.hitstop = 0.035;
-                }
-                broadcastMyPosition(true);
-              }
-            }
-          }
-        }
       }
 
       for (let i = flyingTomatoes.length - 1; i >= 0; i--) {

@@ -735,6 +735,10 @@
               if (msg.s === myPlayerId) return;
               if (msg.t === 'p') {
                 handleIncomingRemotePos(msg.s, msg.d);
+              } else if (msg.t === 's' && !state.isHost) {
+                if (msg.d && (state.screen === 'PLAYING' || state.screen === 'COUNTDOWN' || state.screen === 'GAMEOVER')) {
+                  applyHostSnapshot(msg.d);
+                }
               } else if (msg.t === 'i' && msg.to === myPlayerId) {
                 applyLocalKnockbackImpulse(msg.dvx, msg.dvz, msg.spin || 0, msg.hitBy || '');
               }
@@ -760,6 +764,15 @@
         if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
         try {
           this.ws.send(JSON.stringify({ t: 'p', s: myPlayerId, d: posArr }));
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+      sendSnapshot(payload) {
+        if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+        try {
+          this.ws.send(JSON.stringify({ t: 's', s: myPlayerId, d: payload }));
           return true;
         } catch (e) {
           return false;
@@ -818,6 +831,7 @@
     let lastSentDashState = 0;
 
     let lastHostSnapSent = 0;
+    let lastFirebaseSnapSent = 0;
     let lastSnapshotDigest = '';
     let lastBroadcastedTileStr = '';
     let lastProcessedMatchNonce = 0;
@@ -1241,7 +1255,7 @@
     function getOptimalPixelRatio(inActiveMatch = false, squadCount = 1) {
       const dpr = window.devicePixelRatio || 1;
       if (inActiveMatch) {
-        return Math.min(dpr, squadCount >= 6 ? 2.0 : 2.5);
+        return Math.min(dpr, isMobileDevice ? (squadCount >= 5 ? 1.6 : 1.75) : 2.0);
       }
       return Math.min(dpr, 3.0);
     }
@@ -4326,8 +4340,8 @@
       const rz = Math.round(me.z * 100) / 100;
       const dashActive = me.dashTimer > 0 ? 1 : 0;
 
-      const movedEnough = Math.hypot(rx - lastSentPosX, rz - lastSentPosZ) >= 0.04 || dashActive !== lastSentDashState;
-      const minInterval = movedEnough ? 95 : 420;
+      const movedEnough = Math.hypot(rx - lastSentPosX, rz - lastSentPosZ) >= 0.03 || dashActive !== lastSentDashState;
+      const minInterval = movedEnough ? (edgeRelay.connected ? 48 : 95) : 380;
       if (!forceImmediate && (now - lastClientPosSent < minInterval)) return;
 
       lastClientPosSent = now;
@@ -4373,7 +4387,8 @@
     function broadcastHostSnapshot() {
       if (!rtdb || !activeConnectedRoom || !state.isHost) return;
       const now = performance.now();
-      if (now - lastHostSnapSent < 100) return; // 10 Hz 節流
+      const snapInterval = edgeRelay.connected ? 66 : 100;
+      if (now - lastHostSnapSent < snapInterval) return;
       lastHostSnapSent = now;
 
       // 緊湊陣列封包格式：[x, y, z, vx, vz, facing, scaleTarget, spinTimer, alive(0/1), elimOrder, kos, shieldTimer]
@@ -4418,7 +4433,12 @@
       if (digest === lastSnapshotDigest) return;
       lastSnapshotDigest = digest;
 
-      set(ref(rtdb, `rooms/${activeConnectedRoom}/snapshot`), payload).catch(() => {});
+      const sentViaRelay = edgeRelay.sendSnapshot(payload);
+      const everyoneOnRelay = sentViaRelay && fighters.every(f => !f.isHuman || f.isLocalMe || edgeRelay.hasPeer(f.id));
+      if (!everyoneOnRelay || (now - lastFirebaseSnapSent >= 1200)) {
+        lastFirebaseSnapSent = now;
+        set(ref(rtdb, `rooms/${activeConnectedRoom}/snapshot`), payload).catch(() => {});
+      }
     }
 
     function applyEntitiesState(ent) {
@@ -5213,14 +5233,18 @@
           f.x += f.vx * dt;
           f.z += f.vz * dt;
         } else {
-          // 遠端玩家（房主與其他房員皆透過增量座標並進行 60FPS 速度外推）
-          // 外推最多 NET_EXTRAPOLATE_MAX_MS，封包延遲時停在原地等待，避免衝過頭再被拉回
+          // 遠端玩家（房主與其他房員皆透過增量座標並進行 60FPS 阻尼外推）
+          // 外推最多 NET_EXTRAPOLATE_MAX_MS，並套用相同的地面阻力衰減，避免轉彎或煞車時衝過頭再被拉回
           if (!f.netRecvAt || nowMs - f.netRecvAt < NET_EXTRAPOLATE_MAX_MS) {
+            const remoteFriction = f.dashTimer > 0 ? 0.96 : 0.87;
+            const decay = Math.pow(remoteFriction, dt * 60);
+            f.vx *= decay;
+            f.vz *= decay;
             f.netX += f.vx * dt;
             f.netZ += f.vz * dt;
           }
-          f.x += (f.netX - f.x) * Math.min(1, dt * 16);
-          f.z += (f.netZ - f.z) * Math.min(1, dt * 16);
+          f.x += (f.netX - f.x) * Math.min(1, dt * 20);
+          f.z += (f.netZ - f.z) * Math.min(1, dt * 20);
           f.y += (f.netY - f.y) * Math.min(1, dt * 18);
 
           let fDiff = f.netFacing - f.facing;
@@ -5412,6 +5436,54 @@
         }
         broadcastHostSnapshot();
         checkVictory();
+      } else if (state.screen === 'PLAYING' && !state.isHost) {
+        const me = fighters.find(f => f.isLocalMe && f.alive && f.y >= -0.4);
+        if (me) {
+          for (let i = 0; i < fighters.length; i++) {
+            const other = fighters[i];
+            if (other.id === me.id || !other.alive || other.y < -0.4) continue;
+            const dx = other.x - me.x;
+            const dz = other.z - me.z;
+            const dist = Math.hypot(dx, dz);
+            const minDist = me.radius + other.radius;
+            if (dist < minDist && dist > 0.001) {
+              const nx = dx / dist;
+              const nz = dz / dist;
+              const overlap = minDist - dist;
+              const totalMass = me.mass + other.mass;
+              me.x -= nx * overlap * (other.mass / totalMass);
+              me.z -= nz * overlap * (other.mass / totalMass);
+              other.x += nx * overlap * (me.mass / totalMass);
+              other.z += nz * overlap * (me.mass / totalMass);
+
+              const rvx = other.vx - me.vx;
+              const rvz = other.vz - me.vz;
+              const velNormal = rvx * nx + rvz * nz;
+              const pairKey = me.id < other.id ? `${me.id}|${other.id}` : `${other.id}|${me.id}`;
+              if (velNormal < 0 && (nowMs - (collisionImpulseCooldown.get(pairKey) || 0) >= IMPULSE_PAIR_COOLDOWN_MS)) {
+                collisionImpulseCooldown.set(pairKey, nowMs);
+                // 避免在等待房主判定期間直接穿過對方身體
+                const myNormalVel = me.vx * nx + me.vz * nz;
+                if (myNormalVel > 0) {
+                  me.vx -= myNormalVel * nx;
+                  me.vz -= myNormalVel * nz;
+                }
+                me.vx -= nx * 1.6;
+                me.vz -= nz * 1.6;
+                me.squashY = 0.68;
+                other.squashY = 0.68;
+                const impact = Math.abs(velNormal) + (me.dashTimer > 0 || other.dashTimer > 0 ? 6 : 0);
+                if (impact > 5) {
+                  spawnParticles((me.x + other.x) * 0.5, 1.0, (me.z + other.z) * 0.5, 0xffffff, 8, 6);
+                  audio.bonk(impact / 10);
+                  state.shake = Math.min(0.45, impact * 0.025);
+                  if (me.dashTimer > 0 || other.dashTimer > 0) state.hitstop = 0.035;
+                }
+                broadcastMyPosition(true);
+              }
+            }
+          }
+        }
       }
 
       for (let i = flyingTomatoes.length - 1; i >= 0; i--) {

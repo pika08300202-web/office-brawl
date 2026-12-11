@@ -2,6 +2,7 @@
 //
 // 每個房間對應一個 Durable Object，負責把房內玩家的即時封包轉發給其他人：
 //   - {t:'p', d:[...]}           位置封包 → 廣播給房內其他所有人
+//   - {t:'s', d:{...}}           房主對戰快照 → 廣播給房內其他所有人
 //   - {t:'i', to, dvx, dvz, ...}  撞飛衝擊波 → 只送給目標玩家
 //   - {t:'peers', ids:[...]}      （伺服器送出）目前連上中繼的玩家名單，前端據此決定是否回退 Firebase
 //
@@ -9,8 +10,8 @@
 
 import { DurableObject } from 'cloudflare:workers';
 
-const MAX_MESSAGE_BYTES = 512;      // 遊戲封包都很小，超過即丟棄
-const MAX_MESSAGES_PER_SEC = 40;    // 每條連線每秒上限（正常約 10 則），保護免費額度
+const MAX_MESSAGE_BYTES = 2048;     // 容納 8 人壓縮快照封包
+const MAX_MESSAGES_PER_SEC = 90;    // 支援 20Hz 位置 + 15Hz 房主快照 + 撞擊事件
 const ROOM_CODE_RE = /^[A-Za-z0-9_-]{1,32}$/;
 const PID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -109,6 +110,12 @@ export class RelayRoom extends DurableObject {
     if (msg.t === 'p') {
       if (!Array.isArray(msg.d)) return;
       const out = JSON.stringify({ t: 'p', s: pid, d: msg.d });
+      for (const peer of this.openSockets()) {
+        if (peer !== ws) this.safeSend(peer, out);
+      }
+    } else if (msg.t === 's') {
+      if (!msg.d || typeof msg.d !== 'object') return;
+      const out = JSON.stringify({ t: 's', s: pid, d: msg.d });
       for (const peer of this.openSockets()) {
         if (peer !== ws) this.safeSend(peer, out);
       }

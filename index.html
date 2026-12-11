@@ -844,6 +844,7 @@
     const collisionImpulseCooldown = new Map();
     let leaveConfirmTimer = null;
     let leaveConfirmArmed = false;
+    let countdownTimer = null;
 
     // HUD DOM 文字快取，避免 60FPS 重複寫入相同字串
     let lastDashText = '';
@@ -2872,6 +2873,8 @@
     }
 
     function clearBattleEntities() {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
       collisionImpulseCooldown.clear();
       while (entitiesGroup.children.length > 0) entitiesGroup.remove(entitiesGroup.children[0]);
       while (itemsGroup.children.length > 0) itemsGroup.remove(itemsGroup.children[0]);
@@ -3283,6 +3286,8 @@
         if ((data.status === 'COUNTDOWN' || data.status === 'PLAYING') && nonce > 0 && nonce !== lastProcessedMatchNonce) {
           lastProcessedMatchNonce = nonce;
           startBattleFromRoomData(data);
+        } else if (data.status === 'GAMEOVER' && (state.screen === 'PLAYING' || state.screen === 'COUNTDOWN')) {
+          checkVictory(true);
         } else if (data.status === 'LOBBY' && (state.screen === 'GAMEOVER' || state.screen === 'PLAYING' || state.screen === 'COUNTDOWN')) {
           enterRoomLobby();
         }
@@ -4066,7 +4071,8 @@
       txt.textContent = seq[0];
       audio.beep(440, 0.14);
 
-      const iv = setInterval(() => {
+      clearInterval(countdownTimer);
+      countdownTimer = setInterval(() => {
         step++;
         if (step < seq.length) {
           txt.textContent = seq[step];
@@ -4075,7 +4081,8 @@
           txt.classList.add('animate-pop');
           audio.beep(step === seq.length - 1 ? 880 : 440, 0.16);
         } else {
-          clearInterval(iv);
+          clearInterval(countdownTimer);
+          countdownTimer = null;
           overlay.classList.add('hidden');
           state.screen = 'PLAYING';
           if (state.isHost && state.mode === 'bomb') assignBombRandomly(true);
@@ -4384,11 +4391,11 @@
       }).catch(() => {});
     }
 
-    function broadcastHostSnapshot() {
+    function broadcastHostSnapshot(forceImmediate = false) {
       if (!rtdb || !activeConnectedRoom || !state.isHost) return;
       const now = performance.now();
       const snapInterval = edgeRelay.connected ? 66 : 100;
-      if (now - lastHostSnapSent < snapInterval) return;
+      if (!forceImmediate && (now - lastHostSnapSent < snapInterval)) return;
       lastHostSnapSent = now;
 
       // 緊湊陣列封包格式：[x, y, z, vx, vz, facing, scaleTarget, spinTimer, alive(0/1), elimOrder, kos, shieldTimer]
@@ -4422,7 +4429,8 @@
 
       const payload = {
         t: state.timeLeft,
-        f: fPack
+        f: fPack,
+        o: state.screen === 'GAMEOVER' ? 1 : 0
       };
 
       if (state.mode === 'bomb') {
@@ -4430,12 +4438,12 @@
       }
 
       const digest = JSON.stringify(payload);
-      if (digest === lastSnapshotDigest) return;
+      if (!forceImmediate && digest === lastSnapshotDigest) return;
       lastSnapshotDigest = digest;
 
       const sentViaRelay = edgeRelay.sendSnapshot(payload);
       const everyoneOnRelay = sentViaRelay && fighters.every(f => !f.isHuman || f.isLocalMe || edgeRelay.hasPeer(f.id));
-      if (!everyoneOnRelay || (now - lastFirebaseSnapSent >= 1200)) {
+      if (forceImmediate || !everyoneOnRelay || (now - lastFirebaseSnapSent >= 1200)) {
         lastFirebaseSnapSent = now;
         set(ref(rtdb, `rooms/${activeConnectedRoom}/snapshot`), payload).catch(() => {});
       }
@@ -4484,6 +4492,8 @@
     function applyHostSnapshot(s) {
       if (typeof s.t === 'number') {
         state.timeLeft = s.t;
+        const maxT = state.mode === 'bomb' ? 120 : 90;
+        state.elapsed = Math.max(0, maxT - state.timeLeft);
         setCachedText(document.getElementById('hud-timer'), String(state.timeLeft), 'timer');
       }
 
@@ -4568,7 +4578,7 @@
         }
       }
 
-      checkVictory();
+      checkVictory(s.o === 1);
     }
 
     // ==================== O(1) 空間網格地磚查詢 ====================
@@ -4867,11 +4877,11 @@
     }
 
     // ==================== 物理模擬與 60FPS 主迴圈 ====================
-    function checkVictory() {
+    function checkVictory(forceEnd = false) {
       const alive = fighters.filter(f => f.alive);
       setCachedText(document.getElementById('hud-alive'), `${alive.length}/${fighters.length}`, 'alive');
 
-      if (alive.length <= 1 || state.timeLeft <= 0) {
+      if (forceEnd || alive.length <= 1 || state.timeLeft <= 0) {
         if (state.screen === 'GAMEOVER') return;
         state.screen = 'GAMEOVER';
         bombPropGroup.visible = false;
@@ -4882,7 +4892,7 @@
         triggerVictoryConfetti();
 
         if (state.isHost && rtdb && activeConnectedRoom) {
-          broadcastHostSnapshot();
+          broadcastHostSnapshot(true);
           update(ref(rtdb, `rooms/${activeConnectedRoom}/meta`), { status: 'GAMEOVER' }).catch(() => {});
         }
 
@@ -5245,7 +5255,9 @@
           }
           f.x += (f.netX - f.x) * Math.min(1, dt * 20);
           f.z += (f.netZ - f.z) * Math.min(1, dt * 20);
-          f.y += (f.netY - f.y) * Math.min(1, dt * 18);
+          if (!state.isHost || f.netY <= f.y || isOnSolidGround(f.x, f.z)) {
+            f.y += (f.netY - f.y) * Math.min(1, dt * 18);
+          }
 
           let fDiff = f.netFacing - f.facing;
           while (fDiff > Math.PI) fDiff -= Math.PI * 2;
